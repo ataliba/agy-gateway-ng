@@ -155,7 +155,7 @@ def _load_registry() -> dict:
 
 MODEL_REGISTRY = _load_registry()
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 app = FastAPI(title="agy-gateway", version=__version__)
 

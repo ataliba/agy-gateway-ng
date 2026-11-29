@@ -4,7 +4,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && rm -rf /var/lib/apt/lists/*
 
 # instala o Antigravity CLI (agy) via instalador oficial — vai pra /root/.local/bin/agy
-RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
+# O instalador sempre baixa a versão mais nova, mas o builder cacheia esta camada
+# e reaproveita um agy antigo (a 0.7.1 saiu com agy 1.1.5, que não conhecia os
+# modelos gemini-3.8). build.sh passa um valor novo a cada build pra invalidar.
+ARG AGY_CACHE_BUST=0
+RUN echo "cache-bust: ${AGY_CACHE_BUST}" && curl -fsSL https://antigravity.google/cli/install.sh | bash
 ENV PATH="/root/.local/bin:${PATH}"
 
 WORKDIR /app
