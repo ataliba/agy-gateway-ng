@@ -2,6 +2,16 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.2] - 2026-11-29
+
+### Fixed
+
+- Imagem 0.7.1 saiu com agy 1.1.5 (camada do instalador reaproveitada do cache
+  do builder), que não reconhece `gemini-3.8-*`: toda request falhava com
+  `invalid model selection`. Dockerfile ganhou `ARG AGY_CACHE_BUST` antes do
+  instalador e `build.sh` passa um valor novo a cada build (+ `--pull`), então o
+  agy instalado é sempre o mais recente. `build.sh` mostra a versão do agy da imagem.
+
 ## [0.7.1] - 2026-11-29
 
 ### Fixed

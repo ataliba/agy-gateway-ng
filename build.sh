@@ -14,7 +14,13 @@ if [ -z "$VERSION" ]; then
 fi
 
 echo "==> build ${IMAGE}:${VERSION}"
-docker build -t "${IMAGE}:${VERSION}" -t "${IMAGE}:latest" .
+# --pull + AGY_CACHE_BUST: sem isso a camada do instalador do agy vem do cache
+# e a imagem sai com um agy velho.
+docker build --pull --build-arg AGY_CACHE_BUST="$(date +%s)" \
+    -t "${IMAGE}:${VERSION}" -t "${IMAGE}:latest" .
+
+AGY_VERSION=$(docker run --rm --entrypoint agy "${IMAGE}:${VERSION}" --version | tail -n1)
+echo "==> agy na imagem: ${AGY_VERSION}"
 
 echo "==> push ${IMAGE}:${VERSION}"
 docker push "${IMAGE}:${VERSION}"
@@ -22,4 +28,4 @@ docker push "${IMAGE}:${VERSION}"
 echo "==> push ${IMAGE}:latest"
 docker push "${IMAGE}:latest"
 
-echo "==> ok: ${IMAGE}:${VERSION} (e :latest) publicado"
+echo "==> ok: ${IMAGE}:${VERSION} (e :latest) publicado — agy ${AGY_VERSION}"
