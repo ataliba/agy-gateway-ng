@@ -2,6 +2,30 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.0] - 2026-11-28
+
+### Added
+
+- Tool-calling no formato OpenAI (`tools`, `tool_choice`, `tool_calls`), pra
+  clientes como o Odysseus usarem as próprias ferramentas através do agy. Com
+  `tools` no request o gateway monta um prompt stateless (instruções + catálogo
+  das funções + transcript inteiro, incluindo resultados de tool), roda o agy
+  sem `--continue`/`--conversation` e converte blocos `<tool_call>{json}</tool_call>`
+  da resposta em `tool_calls` com `finish_reason: "tool_calls"`. Quem executa as
+  ferramentas é o cliente. Lógica pura em `tool_calling.py`.
+- Modo tools em streaming: saída bufferizada (só no fim dá pra saber se é chamada)
+  com keepalive SSE (`: keepalive`) a cada 15s pro cliente não estourar timeout.
+
+### Changed
+
+- Mensagens aceitam `content` nulo ou em lista de partes (texto; imagens viram
+  aviso) e os campos `tool_calls`/`tool_call_id`/`name`. Antes esses requests
+  davam 422.
+- No modo tools, pedidos de permissão do agy pra usar ferramentas *próprias* são
+  negados automaticamente (até 5 vezes, depois o processo é morto com 502).
+- Prompt do modo tools acima de 120 KB (limite de um argumento do `agy -p`) tem as
+  schemas compactadas; se ainda não couber, responde 413.
+
 ## [0.6.7] - 2026-11-25
 
 ### Added

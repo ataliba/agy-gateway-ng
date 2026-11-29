@@ -11,8 +11,10 @@ HTTP). A heurística de detecção de pedido de permissão aqui foi portada de l
 
 ## Arquitetura
 
-- `main.py` — todo o gateway: FastAPI app, subprocess management, streaming SSE,
-  fluxo de aprovação de permissão. Um único arquivo, sem camadas extras.
+- `main.py` — o gateway: FastAPI app, subprocess management, streaming SSE,
+  fluxo de aprovação de permissão, orquestração do modo tools.
+- `tool_calling.py` — funções puras do tool-calling OpenAI emulado (render do
+  prompt, parsing de `<tool_call>`, formato `tool_calls`). Sem I/O, testável sem `agy`.
 - `models.yaml` — registro de modelos expostos (`agy-*` alias → nome real do modelo
   que o CLI `agy` espera em `--model`).
 - `.env` / `.env.example` — configuração via variáveis de ambiente (ver tabela abaixo).
@@ -65,6 +67,32 @@ Quando o agy pede aprovação no meio da execução, o gateway não trava a requ
   (`_expire_pending`): mata o processo órfão e libera o semáforo. Isso só roda como
   task de fundo no modo sync — no modo stream quem cuida do timeout é o próprio
   generator (já está com um `await` na mesma corotina).
+
+## Modo tools (function calling OpenAI)
+
+Ativo quando o request traz `tools` (e `tool_choice != "none"`). O agy não tem
+function calling acessível pelo CLI, então o gateway emula:
+
+6. **Stateless de propósito**: o prompt leva instruções + catálogo das funções +
+   o transcript INTEIRO que o cliente mandou (system, user, assistant com
+   `tool_calls` anteriores renderizados, resultados `role: tool`). Roda com
+   `_build_args(..., fresh=True)` — sem `--continue` nem `--conversation` — e NÃO
+   mapeia `user → conversation_id`. Misturar com a conversa persistida do agy
+   duplicaria contexto. Efeito colateral: cada turno cria uma conversa nova no
+   `BRAIN_DIR`.
+7. **Formato de chamada**: o modelo responde só com
+   `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`. `parse_tool_calls`
+   ignora nome fora do catálogo, JSON inválido ou arguments que não sejam objeto
+   (vira texto comum, `finish_reason: "stop"`).
+8. **As ferramentas são do cliente**: pedido de permissão do agy no modo tools é
+   negado automaticamente (`_run_tool_turn`, até `_TOOL_MODE_MAX_DENIALS`); o
+   cliente (ex: Odysseus) é quem aplica authority/aprovação ao executar.
+9. **Limite de argv**: o prompt vai em `-p`; Linux limita um argumento a 128 KiB
+   (`MAX_ARG_STRLEN`). Acima de `MAX_PROMPT_BYTES` (120 KB) compacta schemas;
+   se ainda não couber → 413.
+10. **Streaming**: bufferiza; a execução roda numa task dona do processo/semáforo
+    e o generator manda `: keepalive` a cada `_KEEPALIVE_SECONDS`. Disconnect
+    cancela a task — a limpeza (kill + release) fica nos handlers de `_run_agy`.
 
 ## Variáveis de ambiente (`.env`)
 

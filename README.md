@@ -208,6 +208,26 @@ Em modo streaming, o mesmo aviso chega como um chunk SSE extra
 (`"permission_required": {...}`) e o stream original continua depois que a
 aprovação chegar por essa mesma rota.
 
+### Com ferramentas (tool-calling OpenAI)
+
+Mande `tools` no formato OpenAI. Se o modelo quiser chamar uma função, a resposta
+vem com `tool_calls` e `finish_reason: "tool_calls"`; o cliente executa e manda o
+resultado como mensagem `role: "tool"` no próximo request (com o histórico
+inteiro — o modo tools é stateless, não usa a conversa salva do agy).
+
+```bash
+curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model": "agy-gemini-3.8-flash-low",
+  "messages": [{"role": "user", "content": "como está o tempo em Recife?"}],
+  "tools": [{"type": "function", "function": {
+    "name": "get_weather", "description": "Previsão do tempo",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+}'
+```
+
+No modo tools o agy não usa ferramentas próprias (pedidos de permissão dele são
+negados automaticamente) — quem executa é o cliente.
+
 ### Com `AGY_API_KEY` configurado
 
 ```bash
