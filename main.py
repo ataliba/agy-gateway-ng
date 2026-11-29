@@ -20,6 +20,8 @@ AGY_BIN = os.getenv("AGY_BIN", "agy")
 CONTINUE_CONVERSATION = os.getenv("AGY_CONTINUE", "true").lower() == "true"
 MODELS_FILE = os.getenv("MODELS_FILE", "models.yaml")
 PRINT_TIMEOUT = int(os.getenv("AGY_TIMEOUT", "300"))
+# intervalo do comentário SSE `: keepalive` enquanto o agy não imprime nada
+_KEEPALIVE_SECONDS = 15
 BRAIN_DIR = os.getenv(
     "BRAIN_DIR", os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "brain")
 )
@@ -428,6 +430,7 @@ async def _stream_chat_completion(
     proc = None
     approval_id_pending = None  # setado enquanto há PendingApproval vivo pra este proc
     semaphore_released = False
+    read_task = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *args,
@@ -439,8 +442,22 @@ async def _stream_chat_completion(
             "[%s] pid=%s spawnado (stream) model=%s conversation_id=%s",
             rid, proc.pid, real_model, conversation_id,
         )
+        # agy -p costuma imprimir tudo só no fim: sem keepalive o cliente fica
+        # minutos sem receber byte e estoura o read timeout dele (visto: 60s),
+        # desconecta e reenvia o mesmo prompt — o agy nunca chega a terminar.
+        last_output = time.monotonic()
         while True:
-            chunk = await asyncio.wait_for(proc.stdout.read(1024), timeout=PRINT_TIMEOUT)
+            if read_task is None:
+                read_task = asyncio.ensure_future(proc.stdout.read(1024))
+            done, _ = await asyncio.wait({read_task}, timeout=_KEEPALIVE_SECONDS)
+            if not done:
+                if time.monotonic() - last_output >= PRINT_TIMEOUT:
+                    raise asyncio.TimeoutError
+                yield ": keepalive\n\n"
+                continue
+            chunk = read_task.result()
+            read_task = None
+            last_output = time.monotonic()
             if not chunk:
                 break
             text = _strip_ansi(chunk.decode(errors="ignore"))
@@ -480,6 +497,7 @@ async def _stream_chat_completion(
                 proc.stdin.write(b"y\n" if pending.decision else b"n\n")
                 await proc.stdin.drain()
                 tail = ""  # evita redetectar o mesmo prompt já respondido
+                last_output = time.monotonic()
                 continue
 
             if text:
@@ -496,6 +514,7 @@ async def _stream_chat_completion(
 
         if proc.returncode != 0:
             err = _strip_ansi(stderr).strip() or "agy falhou sem stderr"
+            logger.warning("[%s] agy (stream) falhou. stderr=%r", rid, err[:2000])
             yield _sse({"content": f"\n[erro] {err}"}, finish_reason="stop")
             yield "data: [DONE]\n\n"
             return
@@ -584,6 +603,9 @@ async def _stream_chat_completion(
                 _agy_semaphore.release()
                 semaphore_released = True
         raise
+    finally:
+        if read_task is not None and not read_task.done():
+            read_task.cancel()
 
 
 @app.post("/v1/chat/completions", dependencies=[Depends(_require_api_key)])
@@ -637,7 +659,6 @@ async def chat_completions(req: ChatRequest):
 # de desistir do processo. Em modo tools as ferramentas são do CLIENTE; o agy
 # não deve rodar nada próprio.
 _TOOL_MODE_MAX_DENIALS = 5
-_KEEPALIVE_SECONDS = 15
 
 
 async def _run_tool_turn(prompt: str, real_model: str, rid: str) -> str:

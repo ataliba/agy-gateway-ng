@@ -93,6 +93,9 @@ function calling acessível pelo CLI, então o gateway emula:
 10. **Streaming**: bufferiza; a execução roda numa task dona do processo/semáforo
     e o generator manda `: keepalive` a cada `_KEEPALIVE_SECONDS`. Disconnect
     cancela a task — a limpeza (kill + release) fica nos handlers de `_run_agy`.
+    O stream SEM tools (`_stream_chat_completion`) também manda `: keepalive`
+    enquanto o agy está mudo — `agy -p` costuma imprimir tudo só no fim, e sem
+    isso clientes com read timeout curto (visto: 60s) desconectam e reenviam.
 
 ## Variáveis de ambiente (`.env`)
 
