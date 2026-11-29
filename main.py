@@ -7,11 +7,14 @@ import logging
 import os
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from typing import Any
 
 import yaml
 from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.responses import StreamingResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+
+import tool_calling
 
 AGY_BIN = os.getenv("AGY_BIN", "agy")
 CONTINUE_CONVERSATION = os.getenv("AGY_CONTINUE", "true").lower() == "true"
@@ -150,14 +153,17 @@ def _load_registry() -> dict:
 
 MODEL_REGISTRY = _load_registry()
 
-__version__ = "0.6.7"
+__version__ = "0.7.0"
 
 app = FastAPI(title="agy-gateway", version=__version__)
 
 
 class ChatMessage(BaseModel):
+    # extra="allow": mensagens OpenAI de tool-calling trazem tool_calls,
+    # tool_call_id, name — e content pode ser None ou lista de partes.
+    model_config = ConfigDict(extra="allow")
     role: str
-    content: str
+    content: Any = None
 
 
 class ChatRequest(BaseModel):
@@ -165,15 +171,20 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage]
     stream: bool | None = False
     user: str | None = None  # identificador do cliente, usado pra isolar conversation_id
+    tools: list[dict] | None = None  # function calling OpenAI — ver tool_calling.py
+    tool_choice: Any = None
 
 
-def _build_args(prompt: str, real_model: str, conversation_id: str | None = None) -> list[str]:
+def _build_args(
+    prompt: str, real_model: str, conversation_id: str | None = None, fresh: bool = False
+) -> list[str]:
+    """fresh=True: conversa nova, sem --continue (modo tools manda o transcript inteiro)."""
     args = [AGY_BIN, "--model", real_model]
     if SKIP_PERMISSIONS:
         args.append("--dangerously-skip-permissions")
     if conversation_id:
         args += ["--conversation", conversation_id]
-    elif CONTINUE_CONVERSATION:
+    elif CONTINUE_CONVERSATION and not fresh:
         args.append("--continue")
     args += ["-p", prompt]
     assert "-p" in args, "flag -p é obrigatória — sem ela o agy abre REPL interativo e trava o subprocess"
@@ -266,13 +277,14 @@ async def _run_agy(
     user: str | None = None,
     model_name: str | None = None,
     rid: str = "-",
+    fresh: bool = False,
 ) -> dict:
     """Roda agy uma vez. Retorna:
       {"status": "ok", "output": str, "new_conversation_id": str|None}
       {"status": "permission_required", "approval_id": str, "command": str}
     Nesse segundo caso o semáforo continua preso — só é liberado quando
     /v1/approvals/{id} resolver ou o pedido expirar (AGY_TIMEOUT)."""
-    args = _build_args(prompt, real_model, conversation_id)
+    args = _build_args(prompt, real_model, conversation_id, fresh=fresh)
     known_ids = _list_conversation_ids() if conversation_id is None else set()
 
     logger.debug("[%s] aguardando semáforo args=%s", rid, args[:-1])  # não loga o prompt (args[-1])
@@ -580,7 +592,8 @@ async def chat_completions(req: ChatRequest):
     req_start = time.monotonic()
     logger.info(
         "[%s] entrada model=%s user=%s stream=%s prompt_len=%d",
-        rid, req.model, req.user, bool(req.stream), len(req.messages[-1].content) if req.messages else 0,
+        rid, req.model, req.user, bool(req.stream),
+        len(tool_calling.content_text(req.messages[-1].content)) if req.messages else 0,
     )
     config = MODEL_REGISTRY.get(req.model)
     if not config:
@@ -594,7 +607,10 @@ async def chat_completions(req: ChatRequest):
     if not req.messages:
         raise HTTPException(400, "messages não pode estar vazio")
 
-    prompt = req.messages[-1].content
+    if tool_calling.tools_active(req.tools, req.tool_choice):
+        return await _tool_chat_completion(req, config["model"], rid, req_start)
+
+    prompt = tool_calling.content_text(req.messages[-1].content)
     conversation_id = _get_user_conversation(req.user) if req.user else None
 
     if req.stream:
@@ -615,6 +631,118 @@ async def chat_completions(req: ChatRequest):
         "[%s] saída status=%s elapsed=%.1fs", rid, result["status"], time.monotonic() - req_start,
     )
     return _chat_response_or_pending(req.model, req.user, result)
+
+
+# Quantas vezes o modo tools nega sozinho um pedido de permissão do agy antes
+# de desistir do processo. Em modo tools as ferramentas são do CLIENTE; o agy
+# não deve rodar nada próprio.
+_TOOL_MODE_MAX_DENIALS = 5
+_KEEPALIVE_SECONDS = 15
+
+
+async def _run_tool_turn(prompt: str, real_model: str, rid: str) -> str:
+    """Roda um turno stateless do modo tools e devolve o texto do agy."""
+    result = await _run_agy(prompt, real_model=real_model, rid=rid, fresh=True)
+    denials = 0
+    while result["status"] == "permission_required":
+        pending = _pending_approvals.pop(result["approval_id"], None)
+        if pending is None:
+            raise HTTPException(502, "pedido de permissão do agy expirou no modo tools")
+        if denials >= _TOOL_MODE_MAX_DENIALS:
+            logger.warning(
+                "[%s] pid=%s insistiu em tools próprias %d vezes, matando", rid, pending.proc.pid, denials,
+            )
+            try:
+                pending.proc.kill()
+                await pending.proc.wait()
+            finally:
+                _agy_semaphore.release()
+            raise HTTPException(502, "agy insistiu em usar ferramentas próprias no modo tools")
+        denials += 1
+        logger.info("[%s] modo tools: negando tool própria do agy: %r", rid, result["command"])
+        pending.decision = False
+        pending.decision_event.set()
+        result = await _resume_sync(pending, False, rid)
+    return result["output"]
+
+
+def _tool_turn_prompt(req: ChatRequest) -> str:
+    messages = [m.model_dump() for m in req.messages]
+    try:
+        return tool_calling.render_tool_prompt(messages, req.tools, req.tool_choice)
+    except tool_calling.PromptTooLarge as exc:
+        raise HTTPException(413, str(exc)) from exc
+
+
+async def _tool_chat_completion(req: ChatRequest, real_model: str, rid: str, req_start: float):
+    prompt = _tool_turn_prompt(req)
+    logger.info("[%s] modo tools: %d tools, %d mensagens, prompt=%d bytes",
+                rid, len(req.tools), len(req.messages), len(prompt.encode()))
+    if req.stream:
+        return StreamingResponse(_stream_tool_completion(req, real_model, prompt, rid),
+                                 media_type="text/event-stream")
+    output = await _run_tool_turn(prompt, real_model, rid)
+    content, calls = tool_calling.parse_tool_calls(output, req.tools)
+    logger.info("[%s] saída modo tools tool_calls=%d elapsed=%.1fs",
+                rid, len(calls), time.monotonic() - req_start)
+    message = {"role": "assistant", "content": content}
+    if calls:
+        message["tool_calls"] = calls
+    return {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": req.model,
+        "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if calls else "stop"}],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+    }
+
+
+async def _stream_tool_completion(req: ChatRequest, real_model: str, prompt: str, rid: str):
+    """SSE do modo tools: bufferiza a saída (só dá pra saber se é chamada no fim)
+    e manda keepalive enquanto o agy roda, pro cliente não estourar timeout."""
+    completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    created = int(time.time())
+
+    def _sse(delta: dict, finish_reason: str | None = None) -> str:
+        payload = {
+            "id": completion_id, "object": "chat.completion.chunk", "created": created, "model": req.model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        }
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    yield _sse({"role": "assistant"})
+    # A task é dona do processo/semáforo (_run_agy limpa tudo em cancelamento).
+    task = asyncio.create_task(_run_tool_turn(prompt, real_model, rid))
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=_KEEPALIVE_SECONDS)
+            if done:
+                break
+            yield ": keepalive\n\n"
+        try:
+            output = task.result()
+        except HTTPException as exc:
+            yield _sse({"content": f"[erro] {exc.detail}"}, finish_reason="stop")
+            yield "data: [DONE]\n\n"
+            return
+        content, calls = tool_calling.parse_tool_calls(output, req.tools)
+        if content:
+            yield _sse({"content": content})
+        for delta in tool_calling.stream_tool_call_deltas(calls):
+            yield _sse(delta)
+        yield _sse({}, finish_reason="tool_calls" if calls else "stop")
+        yield "data: [DONE]\n\n"
+    except BaseException:
+        # cliente desconectou (GeneratorExit/CancelledError): cancela a task,
+        # que mata o agy e libera o semáforo nos próprios handlers de _run_agy.
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
+        raise
 
 
 class ApprovalRequest(BaseModel):
