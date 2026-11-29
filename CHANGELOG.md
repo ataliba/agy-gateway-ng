@@ -2,6 +2,18 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.1] - 2026-11-29
+
+### Fixed
+
+- Streaming sem `tools` ficava mudo até o agy terminar (`agy -p` imprime tudo
+  só no fim); clientes com read timeout curto (60s) desconectavam e reenviavam
+  o mesmo prompt, e o agy nunca chegava ao fim. Agora o gateway manda
+  `: keepalive` (comentário SSE) a cada 15s enquanto o agy não imprime nada.
+  `AGY_TIMEOUT` continua valendo, contado desde o último output.
+- stderr do agy passa a ser logado quando ele sai com `returncode != 0` no
+  streaming (antes só ia pro cliente).
+
 ## [0.7.0] - 2026-11-28
 
 ### Added
