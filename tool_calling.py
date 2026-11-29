@@ -73,7 +73,8 @@ def tool_names(tools: list | None) -> set[str]:
 def _strip_descriptions(schema: Any) -> Any:
     """Schema compacto: remove descrições aninhadas, mantém tipos/required/enum."""
     if isinstance(schema, dict):
-        return {k: _strip_descriptions(v) for k, v in schema.items() if k not in {"description", "examples", "title"}}
+        return {k: _strip_descriptions(v) for k, v in schema.items()
+                if k not in {"description", "examples", "title"}}
     if isinstance(schema, list):
         return [_strip_descriptions(v) for v in schema]
     return schema
@@ -112,8 +113,8 @@ def _render_call(call: dict) -> str:
             arguments = json.loads(arguments) if arguments.strip() else {}
         except ValueError:
             pass
-    return "<tool_call>" + json.dumps({"name": fn.get("name"), "arguments": arguments if arguments is not None else {}},
-                                       ensure_ascii=False) + "</tool_call>"
+    payload = {"name": fn.get("name"), "arguments": arguments if arguments is not None else {}}
+    return "<tool_call>" + json.dumps(payload, ensure_ascii=False) + "</tool_call>"
 
 
 def _render_transcript(messages: list[dict]) -> str:
@@ -141,8 +142,10 @@ def _render_transcript(messages: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-_INSTRUCTIONS = """You are the language model behind an OpenAI-compatible chat API. The client application executes functions on your behalf.
-Do NOT use any built-in tool of your own (shell, files, web, browser, MCP). The ONLY way to act is the functions listed below.
+_INSTRUCTIONS = """You are the language model behind an OpenAI-compatible chat API.
+The client application executes functions on your behalf.
+Do NOT use any built-in tool of your own (shell, files, web, browser, MCP).
+The ONLY way to act is the functions listed below.
 
 # Functions
 <functions>
@@ -152,8 +155,10 @@ Do NOT use any built-in tool of your own (shell, files, web, browser, MCP). The 
 # How to call functions
 To call one or more functions, reply with ONLY tool-call blocks, one per call, and nothing else:
 <tool_call>{{"name": "<function name>", "arguments": {{<arguments as a JSON object>}}}}</tool_call>
-Use exact function names and valid JSON matching each function's parameters. Do not invent results: the client runs the calls and sends the results back as [tool result] entries.
-When no function is needed, answer directly in plain text with no tool-call block, in the same language as the user.
+Use exact function names and valid JSON matching each function's parameters.
+Do not invent results: the client runs the calls and sends the results back as [tool result] entries.
+When no function is needed, answer directly in plain text with no tool-call block,
+in the same language as the user.
 {choice_rule}
 
 # Conversation

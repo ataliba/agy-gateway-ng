@@ -1,5 +1,7 @@
+# Os testes conferem o semáforo e o mapa de conversas internos do gateway.
+# pylint: disable=protected-access
+import asyncio
 import json
-import os
 import stat
 import sys
 
@@ -15,9 +17,9 @@ TOOLS = [
         "name": "list_jobs", "description": "List job postings.\nLong details here.",
         "parameters": {"type": "object", "properties": {
             "status": {"type": "string", "description": "open or closed", "enum": ["open", "closed"]}}}}},
-    {"type": "function", "function": {"name": "read_email", "description": "Read one email.",
-                                      "parameters": {"type": "object", "properties": {"id": {"type": "string"}},
-                                                     "required": ["id"]}}},
+    {"type": "function", "function": {
+        "name": "read_email", "description": "Read one email.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}},
 ]
 
 
@@ -26,7 +28,11 @@ TOOLS = [
 def test_content_text_accepts_none_string_and_parts():
     assert tool_calling.content_text(None) == ""
     assert tool_calling.content_text("oi") == "oi"
-    parts = [{"type": "text", "text": "a"}, {"type": "image_url", "image_url": {"url": "x"}}, {"type": "text", "text": "b"}]
+    parts = [
+        {"type": "text", "text": "a"},
+        {"type": "image_url", "image_url": {"url": "x"}},
+        {"type": "text", "text": "b"},
+    ]
     text = tool_calling.content_text(parts)
     assert text.startswith("a\n") and text.endswith("\nb") and "imagem omitida" in text
 
@@ -43,7 +49,8 @@ def test_prompt_has_catalog_full_transcript_and_prior_calls():
         {"role": "system", "content": "Você é o assistente."},
         {"role": "user", "content": "quais vagas abertas?"},
         {"role": "assistant", "content": None, "tool_calls": [
-            {"id": "call_1", "type": "function", "function": {"name": "list_jobs", "arguments": '{"status":"open"}'}}]},
+            {"id": "call_1", "type": "function",
+             "function": {"name": "list_jobs", "arguments": '{"status":"open"}'}}]},
         {"role": "tool", "tool_call_id": "call_1", "content": '[{"title":"Dev"}]'},
     ]
     prompt = tool_calling.render_tool_prompt(messages, TOOLS, "auto")
@@ -66,7 +73,8 @@ def test_tool_choice_is_rendered(choice, rule):
 
 def test_prompt_compacts_then_refuses_when_too_large(monkeypatch):
     big = [{"type": "function", "function": {"name": f"t{i}", "description": "d" * 400,
-            "parameters": {"type": "object", "properties": {"a": {"type": "string", "description": "x" * 400}}}}}
+            "parameters": {"type": "object",
+                           "properties": {"a": {"type": "string", "description": "x" * 400}}}}}
            for i in range(40)]
     full = tool_calling.render_tool_prompt([{"role": "user", "content": "x"}], big)
     monkeypatch.setattr(tool_calling, "MAX_PROMPT_BYTES", len(full.encode()) - 1)
@@ -101,7 +109,8 @@ def test_parse_without_valid_call_returns_plain_text(out):
 
 def test_stream_deltas_are_indexed():
     _, calls = tool_calling.parse_tool_calls(
-        '<tool_call>{"name":"list_jobs","arguments":{}}</tool_call><tool_call>{"name":"read_email","arguments":{"id":"1"}}</tool_call>',
+        '<tool_call>{"name":"list_jobs","arguments":{}}</tool_call>'
+        '<tool_call>{"name":"read_email","arguments":{"id":"1"}}</tool_call>',
         TOOLS)
     deltas = tool_calling.stream_tool_call_deltas(calls)
     assert [d["tool_calls"][0]["index"] for d in deltas] == [0, 1]
@@ -131,8 +140,8 @@ else:
 '''
 
 
-@pytest.fixture
-def fake_agy(tmp_path, monkeypatch):
+@pytest.fixture(name="fake_agy")
+def fixture_fake_agy(tmp_path, monkeypatch):
     script = tmp_path / "agy"
     script.write_text(FAKE_AGY.format(python=sys.executable))
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
@@ -167,12 +176,14 @@ async def test_tool_call_roundtrip_non_stream(fake_agy):
     assert second["choices"][0]["finish_reason"] == "stop"
     assert second["choices"][0]["message"] == {"role": "assistant", "content": "Há 1 vaga aberta: Dev."}
     # stateless: nunca --continue/--conversation, e o user não é mapeado pra conversa
-    assert all("--continue" not in line and "--conversation" not in line for line in fake_agy.read_text().splitlines())
+    spawned = fake_agy.read_text().splitlines()
+    assert all("--continue" not in line and "--conversation" not in line for line in spawned)
     assert main._get_user_conversation("odysseus:s1") is None
     assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
 
 
-async def test_tool_mode_auto_denies_agy_own_tools(fake_agy, monkeypatch):
+@pytest.mark.usefixtures("fake_agy")
+async def test_tool_mode_auto_denies_agy_own_tools(monkeypatch):
     monkeypatch.setenv("FAKE_AGY_ASK", "1")
     resp = await chat_completions(_req([{"role": "user", "content": "quais vagas?"}]))
     assert resp["choices"][0]["finish_reason"] == "tool_calls"
@@ -188,7 +199,8 @@ async def _collect(response):
     return chunks
 
 
-async def test_tool_call_stream(fake_agy):
+@pytest.mark.usefixtures("fake_agy")
+async def test_tool_call_stream():
     resp = await chat_completions(_req([{"role": "user", "content": "quais vagas?"}], stream=True))
     chunks = await _collect(resp)
     assert chunks[-1] == "data: [DONE]\n\n"
@@ -201,7 +213,8 @@ async def test_tool_call_stream(fake_agy):
     assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
 
 
-async def test_tool_mode_rejects_oversized_prompt(fake_agy, monkeypatch):
+@pytest.mark.usefixtures("fake_agy")
+async def test_tool_mode_rejects_oversized_prompt(monkeypatch):
     monkeypatch.setattr(tool_calling, "MAX_PROMPT_BYTES", 10)
     with pytest.raises(HTTPException) as exc:
         await chat_completions(_req([{"role": "user", "content": "x"}]))
@@ -209,20 +222,21 @@ async def test_tool_mode_rejects_oversized_prompt(fake_agy, monkeypatch):
 
 
 async def test_plain_mode_still_uses_last_message_and_accepts_list_content(fake_agy):
-    req = ChatRequest(model="agy-test", messages=[{"role": "user", "content": [{"type": "text", "text": "oi"}]}])
+    content = [{"type": "text", "text": "oi"}]
+    req = ChatRequest(model="agy-test", messages=[{"role": "user", "content": content}])
     resp = await chat_completions(req)
     assert resp["choices"][0]["finish_reason"] == "stop"
     assert "--continue" in fake_agy.read_text()
 
 
-async def test_stream_disconnect_kills_agy_and_releases_semaphore(fake_agy, monkeypatch):
-    import asyncio
+@pytest.mark.usefixtures("fake_agy")
+async def test_stream_disconnect_kills_agy_and_releases_semaphore(monkeypatch):
     monkeypatch.setenv("FAKE_AGY_SLEEP", "30")
     monkeypatch.setattr(main, "_KEEPALIVE_SECONDS", 0.05)
     resp = await chat_completions(_req([{"role": "user", "content": "quais vagas?"}], stream=True))
     gen = resp.body_iterator
-    assert json.loads((await gen.__anext__())[6:])["choices"][0]["delta"] == {"role": "assistant"}
-    assert await gen.__anext__() == ": keepalive\n\n"
+    assert json.loads((await anext(gen))[6:])["choices"][0]["delta"] == {"role": "assistant"}
+    assert await anext(gen) == ": keepalive\n\n"
     assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT - 1  # agy rodando
     await gen.aclose()  # cliente derrubou a conexão
     for _ in range(50):

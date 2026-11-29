@@ -7,12 +7,12 @@ import logging
 import os
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from typing import Any
 
 import yaml
 from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
-from typing import Any
 
 import tool_calling
 
@@ -649,7 +649,9 @@ async def _run_tool_turn(prompt: str, real_model: str, rid: str) -> str:
         if pending is None:
             raise HTTPException(502, "pedido de permissão do agy expirou no modo tools")
         if denials >= _TOOL_MODE_MAX_DENIALS:
-            logger.warning("[%s] pid=%s insistiu em tools próprias %d vezes, matando", rid, pending.proc.pid, denials)
+            logger.warning(
+                "[%s] pid=%s insistiu em tools próprias %d vezes, matando", rid, pending.proc.pid, denials,
+            )
             try:
                 pending.proc.kill()
                 await pending.proc.wait()
