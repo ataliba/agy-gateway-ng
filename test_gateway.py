@@ -63,3 +63,35 @@ def test_detect_permission_prompt_ignores_unrelated_yn_lines():
 def test_detect_permission_prompt_ignores_plain_text():
     tail = "Aqui está o resultado do seu pedido, sem pedir nada."
     assert _detect_permission_prompt(tail) is None
+
+
+def _fake_agy(tmp_path, body):
+    script = tmp_path / "fake-agy"
+    script.write_text("#!/bin/sh\n" + body + "\n")
+    script.chmod(0o755)
+    return str(script)
+
+
+async def test_stream_sends_keepalive_while_agy_is_silent(tmp_path, monkeypatch):
+    # agy -p imprime tudo só no fim; sem keepalive o cliente estoura o read
+    # timeout e desconecta antes da resposta chegar.
+    monkeypatch.setattr(main, "AGY_BIN", _fake_agy(tmp_path, "sleep 0.5; echo resposta"))
+    monkeypatch.setattr(main, "BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setattr(main, "_KEEPALIVE_SECONDS", 0.1)
+    req = main.ChatRequest(model="agy-x", messages=[{"role": "user", "content": "oi"}], stream=True)
+    chunks = [c async for c in main._stream_chat_completion(req, "m", "oi", None, "t")]
+    assert ": keepalive\n\n" in chunks
+    assert any("resposta" in c for c in chunks)
+    assert chunks[-1] == "data: [DONE]\n\n"
+    assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
+
+
+async def test_stream_silent_agy_times_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "AGY_BIN", _fake_agy(tmp_path, "sleep 5"))
+    monkeypatch.setattr(main, "BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setattr(main, "_KEEPALIVE_SECONDS", 0.05)
+    monkeypatch.setattr(main, "PRINT_TIMEOUT", 0.2)
+    req = main.ChatRequest(model="agy-x", messages=[{"role": "user", "content": "oi"}], stream=True)
+    chunks = [c async for c in main._stream_chat_completion(req, "m", "oi", None, "t")]
+    assert any("excedeu timeout" in c for c in chunks)
+    assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
