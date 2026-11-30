@@ -155,7 +155,7 @@ def _load_registry() -> dict:
 
 MODEL_REGISTRY = _load_registry()
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 
 app = FastAPI(title="agy-gateway", version=__version__)
 
@@ -180,9 +180,11 @@ class ChatRequest(BaseModel):
 def _build_args(
     prompt: str, real_model: str, conversation_id: str | None = None, fresh: bool = False
 ) -> list[str]:
-    """fresh=True: conversa nova, sem --continue (modo tools manda o transcript inteiro)."""
+    """fresh=True: modo tools — conversa nova, sem --continue (o cliente manda o
+    transcript inteiro) e nunca --dangerously-skip-permissions: as ferramentas são
+    do cliente, e é o pedido de permissão que deixa o gateway negar as do agy."""
     args = [AGY_BIN, "--model", real_model]
-    if SKIP_PERMISSIONS:
+    if SKIP_PERMISSIONS and not fresh:
         args.append("--dangerously-skip-permissions")
     if conversation_id:
         args += ["--conversation", conversation_id]

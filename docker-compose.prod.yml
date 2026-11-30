@@ -1,6 +1,6 @@
 services:
   agy-gateway:
-    image: cybernetus/agy-gateway-ng:0.7.2
+    image: cybernetus/agy-gateway-ng:0.7.3
     container_name: agy-gateway
     ports:
       - "8000:8000"

@@ -2,6 +2,15 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.3] - 2026-11-30
+
+### Fixed
+
+- Modo tools ignorava a proteção contra ferramentas próprias do agy quando
+  `AGY_SKIP_PERMISSIONS=true`: o `--dangerously-skip-permissions` ia junto, o agy
+  não pedia permissão e rodava as tools dele sem o gateway poder negar. No modo
+  tools a flag nunca é passada; fora dele nada muda.
+
 ## [0.7.2] - 2026-11-29
 
 ### Fixed
