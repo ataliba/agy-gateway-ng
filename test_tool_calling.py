@@ -244,3 +244,11 @@ async def test_stream_disconnect_kills_agy_and_releases_semaphore(monkeypatch):
             break
         await asyncio.sleep(0.02)
     assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
+
+
+def test_tool_mode_never_skips_permissions(monkeypatch):
+    # Com skip ligado o agy rodaria as próprias tools sem pedir permissão, e o
+    # modo tools só consegue negá-las pelo pedido de permissão.
+    monkeypatch.setattr(main, "SKIP_PERMISSIONS", True)
+    assert "--dangerously-skip-permissions" not in _build_args("oi", "m", fresh=True)
+    assert "--dangerously-skip-permissions" in _build_args("oi", "m")
