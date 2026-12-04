@@ -6,15 +6,3 @@ agy-gemini-4-hydrogen-medium:
   model: gemini-4-hydrogen-medium
 agy-gemini-4-hydrogen-low:
   model: gemini-4-hydrogen-low
-agy-gemini-3.8-flash-high:
-  model: gemini-3.8-flash-high
-agy-gemini-3.8-flash-medium:
-  model: gemini-3.8-flash-medium
-agy-gemini-3.8-flash-low:
-  model: gemini-3.8-flash-low
-agy-claude-sonnet-4-6:
-  model: claude-sonnet-4-6
-agy-claude-opus-4-6-thinking:
-  model: claude-opus-4-6-thinking
-agy-gpt-oss-120b-medium:
-  model: gpt-oss-120b-medium

@@ -56,7 +56,7 @@ Pré-requisito: `agy` (Antigravity CLI) instalado e autenticado na máquina
 | `AGY_MAX_CONCURRENT` | `1` | quantos `agy` podem rodar ao mesmo tempo |
 | `AGY_API_KEY` | (vazio) | se setado, exige Bearer token em `/v1/*` |
 
-Modelos expostos ficam em `models.yaml`, mapeando um alias (`agy-claude-sonnet-4-6`)
+Modelos expostos ficam em `models.yaml`, mapeando um alias (`agy-gemini-4-hydrogen-high`)
 pro nome real que o `--model` do `agy` espera.
 
 ## Rodando
@@ -162,7 +162,7 @@ curl http://127.0.0.1:8000/v1/models
 curl -X POST http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "agy-claude-sonnet-4-6",
+    "model": "agy-gemini-4-hydrogen-high",
     "messages": [{"role": "user", "content": "oi"}],
     "user": "ataliba"
   }'
@@ -177,7 +177,7 @@ request sem contexto cai no `--continue` (segue a última conversa global do agy
 curl -N -X POST http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "agy-claude-sonnet-4-6",
+    "model": "agy-gemini-4-hydrogen-high",
     "messages": [{"role": "user", "content": "oi"}],
     "stream": true,
     "user": "ataliba"
@@ -217,7 +217,7 @@ inteiro — o modo tools é stateless, não usa a conversa salva do agy).
 
 ```bash
 curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "agy-gemini-3.8-flash-low",
+  "model": "agy-gemini-4-hydrogen-low",
   "messages": [{"role": "user", "content": "como está o tempo em Recife?"}],
   "tools": [{"type": "function", "function": {
     "name": "get_weather", "description": "Previsão do tempo",
