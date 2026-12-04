@@ -2,6 +2,29 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.4] - 2026-12-04
+
+### Fixed
+
+- Vazamento do semáforo quando o cliente desconecta no meio de um turno do modo
+  tools (stream). O generator cancela a task do agy e o cancelamento do próprio
+  request chega de novo enquanto a limpeza de `_run_agy` está em
+  `await proc.wait()`; o 2º `CancelledError` pulava o `release()`. Com
+  `AGY_MAX_CONCURRENT=1` o gateway parava de spawnar agy: todo request seguinte
+  ficava esperando o semáforo até o cliente estourar o timeout (visto em prod a
+  partir de 2026-11-30). Kill + release agora passam por `_kill_and_release`,
+  com `release()` em `finally` — mesma proteção que `_finalize_sync` já tinha
+  desde a 0.6.4 — em `_run_agy`, `_resume_sync` e `_expire_pending`.
+
+### Changed
+
+- `models.yaml` passa a listar só `gemini-4-hydrogen-{xhigh,high,medium,low}`.
+  Em 2026-11-30 o Antigravity tirou do catálogo dele (lado servidor, por conta)
+  `gemini-3.8-flash-*`, `claude-*-4-6` e `gpt-oss-120b-medium`; o gateway seguia
+  anunciando esses aliases em `/v1/models` e toda request com eles falhava com
+  `invalid model selection`. Hydrogen ocupa o lugar do Flash. Clientes que usam
+  `agy-gemini-3.8-flash-*` precisam trocar para `agy-gemini-4-hydrogen-*`.
+
 ## [0.7.3] - 2026-11-30
 
 ### Fixed
