@@ -113,6 +113,25 @@ def _register_pending(
     return approval_id
 
 
+async def _kill_and_release(proc: asyncio.subprocess.Process | None) -> None:
+    """Mata o agy (se ainda vivo) e libera o semáforo.
+
+    release() fica em finally: se um 2º CancelledError chegar durante o
+    `await proc.wait()` (cliente desconecta no modo tools: o generator cancela a
+    task e o cancelamento do próprio request propaga de novo), o semáforo ainda
+    é liberado. Sem isso, com AGY_MAX_CONCURRENT=1, todo request seguinte fica
+    esperando o semáforo pra sempre sem spawnar agy."""
+    try:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    finally:
+        _agy_semaphore.release()
+
+
 async def _expire_pending(approval_id: str) -> None:
     await asyncio.sleep(PRINT_TIMEOUT)
     pending = _pending_approvals.pop(approval_id, None)
@@ -122,9 +141,7 @@ async def _expire_pending(approval_id: str) -> None:
         "approval_id=%s expirou sem resposta (pid=%s, user=%s), matando processo órfão",
         approval_id, pending.proc.pid, pending.user,
     )
-    pending.proc.kill()
-    await pending.proc.wait()
-    _agy_semaphore.release()
+    await _kill_and_release(pending.proc)
 
 
 def _strip_ansi(text: str) -> str:
@@ -155,7 +172,7 @@ def _load_registry() -> dict:
 
 MODEL_REGISTRY = _load_registry()
 
-__version__ = "0.7.3"
+__version__ = "0.7.4"
 
 app = FastAPI(title="agy-gateway", version=__version__)
 
@@ -319,9 +336,7 @@ async def _run_agy(
             "[%s] pid=%s TIMEOUT após %ds sem output novo, matando processo",
             rid, proc.pid if proc else None, PRINT_TIMEOUT,
         )
-        proc.kill()
-        await proc.wait()
-        _agy_semaphore.release()
+        await _kill_and_release(proc)
         raise HTTPException(
             504, f"agy excedeu timeout de {PRINT_TIMEOUT}s (comando: {' '.join(args)})"
         ) from exc
@@ -334,10 +349,7 @@ async def _run_agy(
             "[%s] pid=%s exceção/cancelamento durante spawn ou drain, limpando",
             rid, proc.pid if proc else None, exc_info=True,
         )
-        if proc is not None:
-            proc.kill()
-            await proc.wait()
-        _agy_semaphore.release()
+        await _kill_and_release(proc)
         raise
 
     if cmd:
@@ -360,9 +372,7 @@ async def _resume_sync(pending: PendingApproval, approved: bool, rid: str = "-")
         output, cmd = await _drain_until_prompt_or_exit(proc, pending.output_so_far)
     except asyncio.TimeoutError as exc:
         logger.warning("[%s] pid=%s TIMEOUT após retomar aprovação, matando processo", rid, proc.pid)
-        proc.kill()
-        await proc.wait()
-        _agy_semaphore.release()
+        await _kill_and_release(proc)
         raise HTTPException(504, f"agy excedeu timeout de {PRINT_TIMEOUT}s") from exc
     except BaseException:
         # BaseException de propósito (mesma razão de _run_agy): cancelamento não
@@ -371,9 +381,7 @@ async def _resume_sync(pending: PendingApproval, approved: bool, rid: str = "-")
         logger.warning(
             "[%s] pid=%s exceção/cancelamento ao retomar aprovação, limpando", rid, proc.pid, exc_info=True
         )
-        proc.kill()
-        await proc.wait()
-        _agy_semaphore.release()
+        await _kill_and_release(proc)
         raise
 
     if cmd:

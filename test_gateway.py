@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 from fastapi import HTTPException
 
@@ -94,4 +95,47 @@ async def test_stream_silent_agy_times_out(tmp_path, monkeypatch):
     req = main.ChatRequest(model="agy-x", messages=[{"role": "user", "content": "oi"}], stream=True)
     chunks = [c async for c in main._stream_chat_completion(req, "m", "oi", None, "t")]
     assert any("excedeu timeout" in c for c in chunks)
+    assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
+
+
+async def _cancel_twice(task, ticks=1):
+    # 1º cancel cai no drain; o 2º cai no `await proc.wait()` do handler de
+    # limpeza — é o que acontece quando o cliente desconecta no modo tools
+    # (o generator cancela a task e o próprio cancelamento do request propaga).
+    await asyncio.sleep(0.2)
+    task.cancel()
+    for _ in range(ticks):
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.05)
+
+
+async def test_run_agy_double_cancel_during_drain_releases_semaphore(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "AGY_BIN", _fake_agy(tmp_path, "sleep 5"))
+    monkeypatch.setattr(main, "BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setattr(main, "_agy_semaphore", asyncio.Semaphore(main.AGY_MAX_CONCURRENT))
+    task = asyncio.create_task(main._run_agy("oi", "m", rid="t", fresh=True))
+    await _cancel_twice(task)
+    assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
+
+
+async def test_tool_stream_client_disconnect_releases_semaphore(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "AGY_BIN", _fake_agy(tmp_path, "sleep 5"))
+    monkeypatch.setattr(main, "BRAIN_DIR", str(tmp_path / "brain"))
+    monkeypatch.setattr(main, "_KEEPALIVE_SECONDS", 0.05)
+    monkeypatch.setattr(main, "_agy_semaphore", asyncio.Semaphore(main.AGY_MAX_CONCURRENT))
+    req = main.ChatRequest(
+        model="agy-x", messages=[{"role": "user", "content": "oi"}], stream=True,
+        tools=[{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}],
+    )
+
+    async def consume():
+        async for _ in main._stream_tool_completion(req, "m", "oi", "t"):
+            pass
+
+    # 2+ ticks: o 2º cancel chega com a task interna já no `await proc.wait()`
+    # da limpeza — mesmo caminho que travou a prod em 2026-11-30.
+    await _cancel_twice(asyncio.create_task(consume()), ticks=3)
     assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
