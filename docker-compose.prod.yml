@@ -1,9 +1,12 @@
 services:
   agy-gateway:
-    image: cybernetus/agy-gateway-ng:0.7.5
-    container_name: agy-gateway
+    image: cybernetus/agy-gateway-ng:0.7.6
+    # nome/porta parametrizáveis pra subir uma 2ª stack (ex.: AGY_TOOLS_MODE=agent
+    # em agy-agent:8002). Cada stack ganha o próprio volume gemini_data (login e
+    # settings.json separados).
+    container_name: ${AGY_CONTAINER_NAME:-agy-gateway}
     ports:
-      - "8000:8000"
+      - "${AGY_PORT:-8000}:8000"
     environment:
       # sem env_file: Portainer via agent não envia .env junto do stack, só o
       # YAML. Preencher os valores nas "Environment variables" do stack no
@@ -18,6 +21,7 @@ services:
       AGY_DISCOVER_MODELS: ${AGY_DISCOVER_MODELS:-true}
       AGY_MODELS_REFRESH: ${AGY_MODELS_REFRESH:-3600}
       AGY_SUBSCRIPTION: ${AGY_SUBSCRIPTION:-}
+      AGY_TOOLS_MODE: ${AGY_TOOLS_MODE:-mixed}
       # caminho DENTRO do container — sempre fixo, não vem de fora.
       BRAIN_DIR: /root/.gemini/antigravity-cli/brain
     volumes:

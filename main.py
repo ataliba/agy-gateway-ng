@@ -39,6 +39,25 @@ DISCOVER_MODELS = os.getenv("AGY_DISCOVER_MODELS", "true").lower() == "true"
 MODELS_REFRESH_SECONDS = int(os.getenv("AGY_MODELS_REFRESH", "3600"))
 _DISCOVERY_TIMEOUT = 60
 
+# Papel desta instância quanto a ferramentas:
+#   client: o agy é só o modelo — nunca usa ferramenta própria; tools vêm do cliente.
+#   agent:  o agy usa as ferramentas dele (allow-list do settings.json); `tools`
+#           do cliente são ignoradas e o agy devolve só o texto final.
+#   mixed (default, compat): request com `tools` = client; sem `tools` = agent.
+_TOOLS_MODES = ("client", "agent", "mixed")
+TOOLS_MODE = os.getenv("AGY_TOOLS_MODE", "mixed").strip().lower()
+if TOOLS_MODE not in _TOOLS_MODES:
+    raise SystemExit(f"AGY_TOOLS_MODE={TOOLS_MODE!r} inválido; use {'|'.join(_TOOLS_MODES)}")
+# Bloqueia toda ferramenta local do agy: `deny` vence o `allow` do settings.json
+# (testado com agy 1.5.23/1.5.24). `--settings` vale só pra sessão, nunca é salvo.
+# Busca na web (grounding do Google, do lado do servidor) não é afetada.
+_LOCKED_SETTINGS = json.dumps({
+    "permissions": {
+        "allow": [],
+        "deny": ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"],
+    },
+})
+
 ANSI = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]')
 
 logger = logging.getLogger("agy-gateway")
@@ -276,7 +295,7 @@ async def _lifespan(_app: FastAPI):
     if task is not None:
         task.cancel()
 
-__version__ = "0.7.5"
+__version__ = "0.7.6"
 
 app = FastAPI(title="agy-gateway", version=__version__, lifespan=_lifespan)
 
@@ -302,10 +321,13 @@ def _build_args(
     prompt: str, real_model: str, conversation_id: str | None = None, fresh: bool = False
 ) -> list[str]:
     """fresh=True: modo tools — conversa nova, sem --continue (o cliente manda o
-    transcript inteiro) e nunca --dangerously-skip-permissions: as ferramentas são
-    do cliente, e é o pedido de permissão que deixa o gateway negar as do agy."""
+    transcript inteiro). Modo tools ou AGY_TOOLS_MODE=client: ferramentas locais do
+    agy bloqueadas via --settings (deny) e nunca --dangerously-skip-permissions."""
+    locked = fresh or TOOLS_MODE == "client"
     args = [AGY_BIN, "--model", real_model]
-    if SKIP_PERMISSIONS and not fresh:
+    if locked:
+        args += ["--settings", _LOCKED_SETTINGS]
+    elif SKIP_PERMISSIONS:
         args.append("--dangerously-skip-permissions")
     if conversation_id:
         args += ["--conversation", conversation_id]
@@ -744,7 +766,9 @@ async def chat_completions(req: ChatRequest):
         raise HTTPException(400, "messages não pode estar vazio")
 
     if tool_calling.tools_active(req.tools, req.tool_choice):
-        return await _tool_chat_completion(req, config["model"], rid, req_start)
+        if TOOLS_MODE != "agent":
+            return await _tool_chat_completion(req, config["model"], rid, req_start)
+        logger.info("[%s] AGY_TOOLS_MODE=agent: ignorando %d tools do cliente", rid, len(req.tools))
 
     prompt = tool_calling.content_text(req.messages[-1].content)
     conversation_id = _get_user_conversation(req.user) if req.user else None
@@ -943,4 +967,5 @@ async def health():
         "models_loaded": len(MODEL_REGISTRY),
         "models_source": MODELS_SOURCE,
         "subscription": SUBSCRIPTION,
+        "tools_mode": TOOLS_MODE,
     }

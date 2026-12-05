@@ -58,6 +58,7 @@ Pré-requisito: `agy` (Antigravity CLI) instalado e autenticado na máquina
 | `AGY_DISCOVER_MODELS` | `true` | descobre os modelos da conta via `agy models` |
 | `AGY_MODELS_REFRESH` | `3600` | segundos entre redescobertas; `0` = só no startup |
 | `AGY_SUBSCRIPTION` | (vazio) | plano Google AI da conta: `pro` ou `trial`/`partner` |
+| `AGY_TOOLS_MODE` | `mixed` | `client`, `agent` ou `mixed` — ver "Ferramentas: client x agent" |
 
 Modelos expostos ficam em `models.yaml`, mapeando um alias (`agy-gemini-4-hydrogen-high`)
 pro nome real que o `--model` do `agy` espera.
@@ -81,6 +82,32 @@ mais modelos; no Pro via parceiro/bundle/trial, só alguns (hoje os
   migrou de trial/parceiro e o backend ainda vê no plano antigo): refazer
   `agy login` costuma resolver.
 - `/health` mostra `models_source` (`file` ou `agy`) e `subscription`.
+
+### Ferramentas: client x agent
+
+Quem executa as ferramentas — o cliente (ex.: Odysseus) ou o próprio agy — é
+escolhido por instância com `AGY_TOOLS_MODE`:
+
+| Modo | Request com `tools` | Request sem `tools` |
+|---|---|---|
+| `client` | agy devolve `tool_calls` pro cliente; ferramentas do agy bloqueadas | chat puro, ferramentas do agy bloqueadas |
+| `agent` | `tools` ignoradas; agy resolve com as ferramentas dele e devolve texto | agy com as ferramentas dele |
+| `mixed` (default) | como `client` | como `agent` |
+
+"Bloqueadas" = o agy roda com `--settings` que nega `command(*)`, `read_file(*)`,
+`write_file(*)` e `mcp(*)`. O `deny` vence o `allow` do `settings.json` da conta,
+e o `--settings` vale só pra sessão (não altera o arquivo). A busca na web do
+modelo (grounding do Google, do lado do servidor) continua funcionando.
+
+No modo agent, o que o agy pode fazer é o `permissions.allow` do
+`~/.gemini/antigravity-cli/settings.json` dele: o `agy -p` nunca pergunta, o que
+não está liberado é negado. Mantenha esse allow-list enxuto.
+
+Pra ter os dois papéis, suba duas instâncias da mesma imagem — cada uma com o
+próprio volume `~/.gemini` (login e allow-list separados) e a própria fila de
+`AGY_MAX_CONCURRENT`. Com o `docker-compose.prod.yml`, uma 2ª stack com
+`AGY_TOOLS_MODE=agent`, `AGY_CONTAINER_NAME=agy-agent` e `AGY_PORT=8002`, e
+`agy login` dentro dela. As duas gastam a cota da mesma conta.
 
 ## Rodando
 
