@@ -58,9 +58,37 @@ def parse_agy_models(output: str) -> list[str]:
     return ids
 
 
-def merge_registry(file_registry: dict, discovered: list[str]) -> dict:
+DEFAULT_PREFIX = "agy"
+
+
+def normalize_prefix(value: str | None) -> str:
+    """AGY_MODEL_PREFIX: nome que vai na frente dos ids em /v1/models (`<prefixo>-<modelo>`).
+    Vazio = `agy`. Serve pra distinguir duas instâncias (ex.: `agy` e `agy-agent`)."""
+    prefix = (value or "").strip().strip("-")
+    if not prefix:
+        return DEFAULT_PREFIX
+    if not _MODEL_ID.match(prefix):
+        raise ValueError(
+            f"AGY_MODEL_PREFIX={value!r} inválido; use letras minúsculas, números, '.', '_' ou '-'"
+        )
+    return prefix
+
+
+def apply_prefix(registry: dict, prefix: str) -> dict:
+    """Troca o `agy-` do começo dos aliases do models.yaml por `<prefixo>-`.
+    Alias que não começa com `agy-` fica como está."""
+    if prefix == DEFAULT_PREFIX:
+        return dict(registry)
+    head = f"{DEFAULT_PREFIX}-"
+    return {
+        (f"{prefix}-{alias[len(head):]}" if alias.startswith(head) else alias): cfg
+        for alias, cfg in registry.items()
+    }
+
+
+def merge_registry(file_registry: dict, discovered: list[str], prefix: str = DEFAULT_PREFIX) -> dict:
     """Registro ativo a partir do que o agy aceita: aliases do models.yaml cujo
-    modelo foi descoberto + `agy-<id>` pra cada modelo descoberto sem alias.
+    modelo foi descoberto + `<prefixo>-<id>` pra cada modelo descoberto sem alias.
     `tiers` não filtra aqui — o `agy models` da conta é a fonte da verdade."""
     available = set(discovered)
     merged = {
@@ -69,5 +97,5 @@ def merge_registry(file_registry: dict, discovered: list[str]) -> dict:
     covered = {cfg["model"] for cfg in merged.values()}
     for model_id in discovered:
         if model_id not in covered:
-            merged[f"agy-{model_id}"] = {"model": model_id}
+            merged[f"{prefix}-{model_id}"] = {"model": model_id}
     return merged

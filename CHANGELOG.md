@@ -11,6 +11,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
   locais dele sempre bloqueadas. `agent`: o agy usa as ferramentas dele e as
   `tools` do cliente são ignoradas. `mixed`: comportamento anterior (com `tools`
   = client, sem = agent). `/health` mostra `tools_mode`.
+- `AGY_MODEL_PREFIX`: prefixo dos ids em `/v1/models`. Vazio = `agy-<modelo>`
+  (como antes); com valor = `<valor>-<modelo>`. Troca o `agy-` dos aliases do
+  `models.yaml` e vale pros modelos descobertos. Evita ids iguais quando duas
+  instâncias aparecem no mesmo cliente. `/health` mostra `model_prefix`.
 - `docker-compose.prod.yml`: `AGY_CONTAINER_NAME` e `AGY_PORT` pra subir uma 2ª
   stack (ex.: uma `client` e uma `agent`), cada uma com volume próprio.
 

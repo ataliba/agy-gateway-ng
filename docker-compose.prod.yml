@@ -22,6 +22,7 @@ services:
       AGY_MODELS_REFRESH: ${AGY_MODELS_REFRESH:-3600}
       AGY_SUBSCRIPTION: ${AGY_SUBSCRIPTION:-}
       AGY_TOOLS_MODE: ${AGY_TOOLS_MODE:-mixed}
+      AGY_MODEL_PREFIX: ${AGY_MODEL_PREFIX:-}
       # caminho DENTRO do container — sempre fixo, não vem de fora.
       BRAIN_DIR: /root/.gemini/antigravity-cli/brain
     volumes:

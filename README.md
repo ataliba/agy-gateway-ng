@@ -59,6 +59,7 @@ Pré-requisito: `agy` (Antigravity CLI) instalado e autenticado na máquina
 | `AGY_MODELS_REFRESH` | `3600` | segundos entre redescobertas; `0` = só no startup |
 | `AGY_SUBSCRIPTION` | (vazio) | plano Google AI da conta: `pro` ou `trial`/`partner` |
 | `AGY_TOOLS_MODE` | `mixed` | `client`, `agent` ou `mixed` — ver "Ferramentas: client x agent" |
+| `AGY_MODEL_PREFIX` | (vazio = `agy`) | ids em `/v1/models` viram `<prefixo>-<modelo>` |
 
 Modelos expostos ficam em `models.yaml`, mapeando um alias (`agy-gemini-4-hydrogen-high`)
 pro nome real que o `--model` do `agy` espera.
@@ -106,8 +107,10 @@ não está liberado é negado. Mantenha esse allow-list enxuto.
 Pra ter os dois papéis, suba duas instâncias da mesma imagem — cada uma com o
 próprio volume `~/.gemini` (login e allow-list separados) e a própria fila de
 `AGY_MAX_CONCURRENT`. Com o `docker-compose.prod.yml`, uma 2ª stack com
-`AGY_TOOLS_MODE=agent`, `AGY_CONTAINER_NAME=agy-agent` e `AGY_PORT=8002`, e
-`agy login` dentro dela. As duas gastam a cota da mesma conta.
+`AGY_TOOLS_MODE=agent`, `AGY_CONTAINER_NAME=agy-agent`, `AGY_PORT=8002` e
+`AGY_MODEL_PREFIX=agy-agent`, e `agy login` dentro dela. O prefixo faz os modelos
+da 2ª instância aparecerem como `agy-agent-gemini-4-hydrogen-high` etc., sem
+colidir com os `agy-*` da 1ª no cliente. As duas gastam a cota da mesma conta.
 
 ## Rodando
 

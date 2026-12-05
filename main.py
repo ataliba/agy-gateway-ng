@@ -199,7 +199,11 @@ def _load_registry() -> dict:
 
 
 SUBSCRIPTION = model_catalog.normalize_subscription(os.getenv("AGY_SUBSCRIPTION"))
-FILE_REGISTRY = _load_registry()
+try:
+    MODEL_PREFIX = model_catalog.normalize_prefix(os.getenv("AGY_MODEL_PREFIX"))
+except ValueError as _exc:
+    raise SystemExit(str(_exc)) from _exc
+FILE_REGISTRY = model_catalog.apply_prefix(_load_registry(), MODEL_PREFIX)
 MODEL_REGISTRY = model_catalog.filter_by_subscription(FILE_REGISTRY, SUBSCRIPTION)
 MODELS_SOURCE = "file"
 
@@ -262,7 +266,7 @@ async def refresh_models() -> bool:
     discovered = await _discover_models()
     if discovered is None:
         return False
-    merged = model_catalog.merge_registry(FILE_REGISTRY, discovered)
+    merged = model_catalog.merge_registry(FILE_REGISTRY, discovered, MODEL_PREFIX)
     if merged != MODEL_REGISTRY or MODELS_SOURCE != "agy":
         dropped = sorted(set(MODEL_REGISTRY) - set(merged))
         logger.info(
@@ -968,4 +972,5 @@ async def health():
         "models_source": MODELS_SOURCE,
         "subscription": SUBSCRIPTION,
         "tools_mode": TOOLS_MODE,
+        "model_prefix": MODEL_PREFIX,
     }
