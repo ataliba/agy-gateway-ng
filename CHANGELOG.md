@@ -18,12 +18,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
 ### Changed
 
-- `models.yaml` passa a listar só `gemini-4-hydrogen-{xhigh,high,medium,low}`.
-  Em 2026-11-30 o Antigravity tirou do catálogo dele (lado servidor, por conta)
-  `gemini-3.8-flash-*`, `claude-*-4-6` e `gpt-oss-120b-medium`; o gateway seguia
-  anunciando esses aliases em `/v1/models` e toda request com eles falhava com
-  `invalid model selection`. Hydrogen ocupa o lugar do Flash. Clientes que usam
-  `agy-gemini-3.8-flash-*` precisam trocar para `agy-gemini-4-hydrogen-*`.
+- `models.yaml` passa a listar só `gemini-4-hydrogen-{xhigh,high,medium,low}`,
+  que é o que `agy models` lista hoje para a conta. `gemini-3.8-flash-*`,
+  `claude-*-4-6` e `gpt-oss-120b-medium` deixaram de ser aceitos pelo agy
+  (`invalid model selection`), mas o gateway seguia anunciando esses aliases em
+  `/v1/models`. O catálogo depende do plano da conta Google AI: a do gateway
+  passou de Pro via parceiro para trial, que só dá acesso aos hydrogen. Clientes
+  que usam `agy-gemini-3.8-flash-*` precisam trocar para `agy-gemini-4-hydrogen-*`.
 
 ## [0.7.3] - 2026-11-30
 
