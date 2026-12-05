@@ -1,3 +1,17 @@
+# Aliases expostos em /v1/models -> nome real pro `--model` do agy.
+#
+# Com AGY_DISCOVER_MODELS=true (default) o gateway roda `agy models` e anuncia só
+# os aliases cujo modelo a conta aceita, mais `agy-<id>` pra modelo novo sem alias
+# aqui. Este arquivo vale sozinho até a 1ª descoberta, ou se ela falhar.
+#
+# `tiers` (opcional): planos Google AI em que o modelo existe (pro, trial). Sem
+# `tiers` = qualquer plano. Com AGY_SUBSCRIPTION definido, entradas de outro plano
+# ficam de fora quando o catálogo vem deste arquivo. Ex.:
+#
+#   agy-gemini-4-neon-high:
+#     model: gemini-4-neon-high
+#     tiers: [pro]
+#
 agy-gemini-4-hydrogen-xhigh:
   model: gemini-4-hydrogen-xhigh
 agy-gemini-4-hydrogen-high:

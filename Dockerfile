@@ -16,7 +16,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py tool_calling.py models.yaml ./
+COPY main.py tool_calling.py model_catalog.py models.yaml ./
 
 EXPOSE 8000
 

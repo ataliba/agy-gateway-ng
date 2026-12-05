@@ -2,6 +2,26 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.5] - 2026-12-04
+
+### Added
+
+- Descoberta de modelos (`AGY_DISCOVER_MODELS`, default `true`): o gateway roda
+  `agy models` em background no startup e a cada `AGY_MODELS_REFRESH` segundos
+  (default 3600; `0` = só no startup) e anuncia em `/v1/models` só o que a conta
+  aceita — aliases do `models.yaml` cujo modelo existe + `agy-<id>` pra modelo
+  novo. Falha na descoberta mantém a lista atual; agy ocupado pula a rodada.
+- `AGY_SUBSCRIPTION` (`pro` | `trial`/`partner`): plano Google AI da conta.
+  Filtra entradas do `models.yaml` com `tiers: [...]` e, com `pro`, avisa no log
+  de possível entitlement desync quando nenhum modelo exclusivo do Pro aparece.
+- `/health` mostra `models_source` e `subscription`.
+
+### Changed
+
+- Funções do catálogo de modelos em `model_catalog.py` (Dockerfile copia o
+  arquivo).
+- Testes desligam `protected-access` do pylint; o workflow de lint volta a passar.
+
 ## [0.7.4] - 2026-12-04
 
 ### Fixed
