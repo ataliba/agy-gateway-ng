@@ -2,6 +2,26 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.5] - 2026-12-04
+
+### Added
+
+- Descoberta de modelos (`AGY_DISCOVER_MODELS`, default `true`): o gateway roda
+  `agy models` em background no startup e a cada `AGY_MODELS_REFRESH` segundos
+  (default 3600; `0` = só no startup) e anuncia em `/v1/models` só o que a conta
+  aceita — aliases do `models.yaml` cujo modelo existe + `agy-<id>` pra modelo
+  novo. Falha na descoberta mantém a lista atual; agy ocupado pula a rodada.
+- `AGY_SUBSCRIPTION` (`pro` | `trial`/`partner`): plano Google AI da conta.
+  Filtra entradas do `models.yaml` com `tiers: [...]` e, com `pro`, avisa no log
+  de possível entitlement desync quando nenhum modelo exclusivo do Pro aparece.
+- `/health` mostra `models_source` e `subscription`.
+
+### Changed
+
+- Funções do catálogo de modelos em `model_catalog.py` (Dockerfile copia o
+  arquivo).
+- Testes desligam `protected-access` do pylint; o workflow de lint volta a passar.
+
 ## [0.7.4] - 2026-12-04
 
 ### Fixed
@@ -18,12 +38,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
 ### Changed
 
-- `models.yaml` passa a listar só `gemini-4-hydrogen-{xhigh,high,medium,low}`.
-  Em 2026-11-30 o Antigravity tirou do catálogo dele (lado servidor, por conta)
-  `gemini-3.8-flash-*`, `claude-*-4-6` e `gpt-oss-120b-medium`; o gateway seguia
-  anunciando esses aliases em `/v1/models` e toda request com eles falhava com
-  `invalid model selection`. Hydrogen ocupa o lugar do Flash. Clientes que usam
-  `agy-gemini-3.8-flash-*` precisam trocar para `agy-gemini-4-hydrogen-*`.
+- `models.yaml` passa a listar só `gemini-4-hydrogen-{xhigh,high,medium,low}`,
+  que é o que `agy models` lista hoje para a conta. `gemini-3.8-flash-*`,
+  `claude-*-4-6` e `gpt-oss-120b-medium` deixaram de ser aceitos pelo agy
+  (`invalid model selection`), mas o gateway seguia anunciando esses aliases em
+  `/v1/models`. O catálogo depende do plano da conta Google AI: a do gateway
+  passou de Pro via parceiro para trial, que só dá acesso aos hydrogen. Clientes
+  que usam `agy-gemini-3.8-flash-*` precisam trocar para `agy-gemini-4-hydrogen-*`.
 
 ## [0.7.3] - 2026-11-30
 

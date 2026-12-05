@@ -1,8 +1,10 @@
+# pylint: disable=protected-access  # testes mexem em internals de main de propósito
 import asyncio
 import pytest
 from fastapi import HTTPException
 
 import main
+import model_catalog
 from main import _build_args, _require_api_key, _detect_permission_prompt
 
 def test_print_flag_always_present():
@@ -139,3 +141,107 @@ async def test_tool_stream_client_disconnect_releases_semaphore(tmp_path, monkey
     # da limpeza — mesmo caminho que travou a prod em 2026-11-30.
     await _cancel_twice(asyncio.create_task(consume()), ticks=3)
     assert main._agy_semaphore._value == main.AGY_MAX_CONCURRENT
+
+
+# --- descoberta de modelos / AGY_SUBSCRIPTION ---
+
+_AGY_MODELS_OUT = (
+    "Fetching available models...\n"
+    "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+)
+
+
+def test_parse_agy_models_skips_header_and_keeps_order():
+    assert model_catalog.parse_agy_models(_AGY_MODELS_OUT) == [
+        "gemini-4-hydrogen-high", "gemini-4-hydrogen-low",
+    ]
+
+
+def test_parse_agy_models_ignores_garbage():
+    assert not model_catalog.parse_agy_models("Error: not logged in\n\tsem id\nFoo Bar\tx\n")
+
+
+def test_normalize_subscription():
+    assert model_catalog.normalize_subscription("PRO") == "pro"
+    assert model_catalog.normalize_subscription("partner") == "trial"
+    assert model_catalog.normalize_subscription(" trial ") == "trial"
+    assert model_catalog.normalize_subscription("") is None
+    assert model_catalog.normalize_subscription("ultra") is None
+
+
+_FILE_REGISTRY = {
+    "agy-hydrogen": {"model": "gemini-4-hydrogen-high"},
+    "agy-neon": {"model": "gemini-4-neon-high", "tiers": ["pro"]},
+    "agy-flash": {"model": "gemini-3.8-flash-high", "tiers": ["pro", "trial"]},
+}
+
+
+def test_filter_by_subscription():
+    assert set(model_catalog.filter_by_subscription(_FILE_REGISTRY, None)) == set(_FILE_REGISTRY)
+    assert set(model_catalog.filter_by_subscription(_FILE_REGISTRY, "trial")) == {"agy-hydrogen", "agy-flash"}
+    assert set(model_catalog.filter_by_subscription(_FILE_REGISTRY, "pro")) == set(_FILE_REGISTRY)
+
+
+def test_merge_registry_keeps_known_aliases_and_adds_new_models():
+    merged = model_catalog.merge_registry(_FILE_REGISTRY, ["gemini-4-hydrogen-high", "gemini-4-carbon"])
+    assert merged == {
+        "agy-hydrogen": {"model": "gemini-4-hydrogen-high"},
+        "agy-gemini-4-carbon": {"model": "gemini-4-carbon"},
+    }
+
+
+def _discovery_env(monkeypatch, tmp_path, body, registry=None):
+    monkeypatch.setattr(main, "AGY_BIN", _fake_agy(tmp_path, body))
+    monkeypatch.setattr(main, "_agy_semaphore", asyncio.Semaphore(1))
+    monkeypatch.setattr(main, "FILE_REGISTRY", registry or _FILE_REGISTRY)
+    monkeypatch.setattr(main, "MODEL_REGISTRY", dict(registry or _FILE_REGISTRY))
+    monkeypatch.setattr(main, "MODELS_SOURCE", "file")
+
+
+async def test_refresh_models_uses_agy_listing(tmp_path, monkeypatch):
+    out = tmp_path / "out.txt"
+    out.write_text(_AGY_MODELS_OUT)
+    _discovery_env(monkeypatch, tmp_path, f'[ "$1" = models ] && cat {out}')
+    assert await main.refresh_models() is True
+    assert main.MODEL_REGISTRY == {
+        "agy-hydrogen": {"model": "gemini-4-hydrogen-high"},
+        "agy-gemini-4-hydrogen-low": {"model": "gemini-4-hydrogen-low"},
+    }
+    assert main.MODELS_SOURCE == "agy"
+    assert main._agy_semaphore._value == 1
+
+
+async def test_refresh_models_keeps_registry_when_agy_fails(tmp_path, monkeypatch):
+    _discovery_env(monkeypatch, tmp_path, "echo 'Error: not logged in' >&2; exit 1")
+    assert await main.refresh_models() is False
+    assert main.MODEL_REGISTRY == _FILE_REGISTRY
+    assert main.MODELS_SOURCE == "file"
+    assert main._agy_semaphore._value == 1
+
+
+async def test_refresh_models_skips_when_agy_busy(tmp_path, monkeypatch):
+    _discovery_env(monkeypatch, tmp_path, "exit 99")
+    async with main._agy_semaphore:
+        assert await main.refresh_models() is False
+    assert main.MODELS_SOURCE == "file"
+
+
+async def test_discovery_timeout_kills_agy(tmp_path, monkeypatch):
+    _discovery_env(monkeypatch, tmp_path, "sleep 5")
+    monkeypatch.setattr(main, "_DISCOVERY_TIMEOUT", 0.2)
+    assert await main._discover_models() is None
+    assert main._agy_semaphore._value == 1
+
+
+def test_entitlement_desync_warning(monkeypatch, caplog):
+    monkeypatch.setattr(main, "FILE_REGISTRY", _FILE_REGISTRY)
+    monkeypatch.setattr(main, "SUBSCRIPTION", "pro")
+    main._check_entitlement(["gemini-4-hydrogen-high"])
+    assert "entitlement desync" in caplog.text
+    caplog.clear()
+    main._check_entitlement(["gemini-4-hydrogen-high", "gemini-4-neon-high"])
+    assert "entitlement desync" not in caplog.text
+    monkeypatch.setattr(main, "SUBSCRIPTION", "trial")
+    main._check_entitlement(["gemini-4-hydrogen-high"])
+    assert "entitlement desync" not in caplog.text

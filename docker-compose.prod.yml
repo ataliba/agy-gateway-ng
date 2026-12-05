@@ -1,6 +1,6 @@
 services:
   agy-gateway:
-    image: cybernetus/agy-gateway-ng:0.7.4
+    image: cybernetus/agy-gateway-ng:0.7.5
     container_name: agy-gateway
     ports:
       - "8000:8000"
@@ -15,6 +15,9 @@ services:
       AGY_MAX_CONCURRENT: ${AGY_MAX_CONCURRENT:-1}
       AGY_API_KEY: ${AGY_API_KEY:-}
       AGY_SKIP_PERMISSIONS: ${AGY_SKIP_PERMISSIONS:-false}
+      AGY_DISCOVER_MODELS: ${AGY_DISCOVER_MODELS:-true}
+      AGY_MODELS_REFRESH: ${AGY_MODELS_REFRESH:-3600}
+      AGY_SUBSCRIPTION: ${AGY_SUBSCRIPTION:-}
       # caminho DENTRO do container — sempre fixo, não vem de fora.
       BRAIN_DIR: /root/.gemini/antigravity-cli/brain
     volumes:

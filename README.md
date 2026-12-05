@@ -55,9 +55,32 @@ Pré-requisito: `agy` (Antigravity CLI) instalado e autenticado na máquina
 | `BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | pasta onde o agy guarda conversas |
 | `AGY_MAX_CONCURRENT` | `1` | quantos `agy` podem rodar ao mesmo tempo |
 | `AGY_API_KEY` | (vazio) | se setado, exige Bearer token em `/v1/*` |
+| `AGY_DISCOVER_MODELS` | `true` | descobre os modelos da conta via `agy models` |
+| `AGY_MODELS_REFRESH` | `3600` | segundos entre redescobertas; `0` = só no startup |
+| `AGY_SUBSCRIPTION` | (vazio) | plano Google AI da conta: `pro` ou `trial`/`partner` |
 
 Modelos expostos ficam em `models.yaml`, mapeando um alias (`agy-gemini-4-hydrogen-high`)
 pro nome real que o `--model` do `agy` espera.
+
+### Catálogo de modelos e plano da conta
+
+O que o agy aceita depende do plano Google AI da conta: no Pro pago direto há
+mais modelos; no Pro via parceiro/bundle/trial, só alguns (hoje os
+`gemini-4-hydrogen-*`). O catálogo muda do lado do servidor, sem aviso.
+
+- Com `AGY_DISCOVER_MODELS=true` o gateway roda `agy models` em background no
+  startup e a cada `AGY_MODELS_REFRESH` segundos. `/v1/models` passa a listar só
+  os aliases do `models.yaml` cujo modelo a conta aceita, mais `agy-<id>` pra
+  modelo novo sem alias. Request com modelo fora da lista volta 400 na hora.
+- Até a 1ª descoberta, ou se ela falhar (agy sem login, timeout), vale o
+  `models.yaml`; depois de uma descoberta ok, uma falha mantém a última lista.
+  Se o agy estiver ocupado com um request, a rodada é pulada.
+- `AGY_SUBSCRIPTION` filtra as entradas do `models.yaml` marcadas com `tiers`
+  (ver o cabeçalho do arquivo). Com `pro`, se a conta não listar nenhum modelo
+  marcado só como `pro`, o log avisa de possível *entitlement desync* (conta que
+  migrou de trial/parceiro e o backend ainda vê no plano antigo): refazer
+  `agy login` costuma resolver.
+- `/health` mostra `models_source` (`file` ou `agy`) e `subscription`.
 
 ## Rodando
 

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Header, Depends
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+import model_catalog
 import tool_calling
 
 AGY_BIN = os.getenv("AGY_BIN", "agy")
@@ -29,6 +31,13 @@ AGY_MAX_CONCURRENT = int(os.getenv("AGY_MAX_CONCURRENT", "1"))
 AGY_MAX_USERS = int(os.getenv("AGY_MAX_USERS", "1000"))
 API_KEY = os.getenv("AGY_API_KEY", "").strip()
 SKIP_PERMISSIONS = os.getenv("AGY_SKIP_PERMISSIONS", "false").lower() == "true"
+# Descoberta de modelos: o catálogo do agy depende do plano da conta Google AI
+# (Pro direto x parceiro/trial) e muda do lado do servidor. Com isto ligado o
+# gateway roda `agy models` e anuncia só o que a conta aceita de verdade.
+DISCOVER_MODELS = os.getenv("AGY_DISCOVER_MODELS", "true").lower() == "true"
+# segundos entre redescobertas; 0 = só no startup
+MODELS_REFRESH_SECONDS = int(os.getenv("AGY_MODELS_REFRESH", "3600"))
+_DISCOVERY_TIMEOUT = 60
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]')
 
@@ -170,11 +179,106 @@ def _load_registry() -> dict:
         return yaml.safe_load(f) or {}
 
 
-MODEL_REGISTRY = _load_registry()
+SUBSCRIPTION = model_catalog.normalize_subscription(os.getenv("AGY_SUBSCRIPTION"))
+FILE_REGISTRY = _load_registry()
+MODEL_REGISTRY = model_catalog.filter_by_subscription(FILE_REGISTRY, SUBSCRIPTION)
+MODELS_SOURCE = "file"
 
-__version__ = "0.7.4"
 
-app = FastAPI(title="agy-gateway", version=__version__)
+def _check_entitlement(discovered: list[str]) -> None:
+    """Plano `pro` declarado mas nenhum modelo exclusivo do Pro na conta: sinal
+    de entitlement desync (conta migrada de trial/parceiro que o backend ainda
+    vê no perfil antigo). Só avisa — refazer `agy login` costuma resolver."""
+    if SUBSCRIPTION != "pro":
+        return
+    pro_only = model_catalog.pro_only_models(FILE_REGISTRY)
+    if pro_only and not pro_only & set(discovered):
+        logger.warning(
+            "AGY_SUBSCRIPTION=pro mas o agy não lista nenhum modelo exclusivo do Pro "
+            "(%s). Possível entitlement desync: refaça o `agy login` no container.",
+            ", ".join(sorted(pro_only)),
+        )
+
+
+async def _discover_models() -> list[str] | None:
+    """Roda `agy models`. None se não deu (agy ocupado, erro, timeout, lista vazia).
+    Segura o semáforo pra não disputar o agy com um request; se ele está ocupado,
+    pula esta rodada em vez de esperar um turno que pode levar minutos."""
+    if _agy_semaphore.locked():
+        logger.info("descoberta de modelos adiada: agy ocupado")
+        return None
+    async with _agy_semaphore:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                AGY_BIN, "models",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            )
+        except OSError as exc:
+            logger.warning("descoberta de modelos falhou: %s", exc)
+            return None
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=_DISCOVERY_TIMEOUT)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            logger.warning("descoberta de modelos: `agy models` excedeu %ss", _DISCOVERY_TIMEOUT)
+            return None
+    text = out.decode(errors="replace")
+    if proc.returncode != 0:
+        logger.warning(
+            "descoberta de modelos: `agy models` saiu com %s: %s", proc.returncode, text[-300:],
+        )
+        return None
+    discovered = model_catalog.parse_agy_models(text)
+    if not discovered:
+        logger.warning("descoberta de modelos: `agy models` não listou nenhum modelo")
+        return None
+    return discovered
+
+
+async def refresh_models() -> bool:
+    """Atualiza MODEL_REGISTRY com o que o agy aceita. Se a descoberta falha,
+    mantém o registro atual (último descoberto ou o do models.yaml)."""
+    global MODEL_REGISTRY, MODELS_SOURCE  # pylint: disable=global-statement
+    discovered = await _discover_models()
+    if discovered is None:
+        return False
+    merged = model_catalog.merge_registry(FILE_REGISTRY, discovered)
+    if merged != MODEL_REGISTRY or MODELS_SOURCE != "agy":
+        dropped = sorted(set(MODEL_REGISTRY) - set(merged))
+        logger.info(
+            "modelos do agy: %s%s", ", ".join(merged),
+            f" (saíram: {', '.join(dropped)})" if dropped else "",
+        )
+    MODEL_REGISTRY = merged
+    MODELS_SOURCE = "agy"
+    _check_entitlement(discovered)
+    return True
+
+
+async def _models_refresh_loop() -> None:
+    while True:
+        try:
+            await refresh_models()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.exception("descoberta de modelos: erro inesperado")
+        if MODELS_REFRESH_SECONDS <= 0:
+            return
+        await asyncio.sleep(MODELS_REFRESH_SECONDS)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # em background: o startup não espera o `agy models` (até _DISCOVERY_TIMEOUT
+    # se o agy estiver sem login); até lá vale o models.yaml.
+    task = asyncio.create_task(_models_refresh_loop()) if DISCOVER_MODELS else None
+    yield
+    if task is not None:
+        task.cancel()
+
+__version__ = "0.7.5"
+
+app = FastAPI(title="agy-gateway", version=__version__, lifespan=_lifespan)
 
 
 class ChatMessage(BaseModel):
@@ -833,4 +937,10 @@ async def approve(approval_id: str, body: ApprovalRequest):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": __version__, "models_loaded": len(MODEL_REGISTRY)}
+    return {
+        "status": "ok",
+        "version": __version__,
+        "models_loaded": len(MODEL_REGISTRY),
+        "models_source": MODELS_SOURCE,
+        "subscription": SUBSCRIPTION,
+    }

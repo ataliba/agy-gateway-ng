@@ -1,3 +1,4 @@
+# pylint: disable=protected-access  # testes mexem em internals de main de propósito
 # Os testes conferem o semáforo e o mapa de conversas internos do gateway.
 # pylint: disable=protected-access
 import asyncio
