@@ -245,3 +245,26 @@ def test_entitlement_desync_warning(monkeypatch, caplog):
     monkeypatch.setattr(main, "SUBSCRIPTION", "trial")
     main._check_entitlement(["gemini-4-hydrogen-high"])
     assert "entitlement desync" not in caplog.text
+
+
+# --- AGY_MODEL_PREFIX ---
+
+def test_normalize_prefix():
+    assert model_catalog.normalize_prefix(None) == "agy"
+    assert model_catalog.normalize_prefix("  ") == "agy"
+    assert model_catalog.normalize_prefix("agy-agent-") == "agy-agent"
+    with pytest.raises(ValueError):
+        model_catalog.normalize_prefix("Agy Agent")
+
+
+def test_apply_prefix_rewrites_only_agy_aliases():
+    registry = {"agy-hydrogen": {"model": "h"}, "custom": {"model": "c"}}
+    assert model_catalog.apply_prefix(registry, "agy") == registry
+    assert model_catalog.apply_prefix(registry, "agent") == {
+        "agent-hydrogen": {"model": "h"}, "custom": {"model": "c"},
+    }
+
+
+def test_merge_registry_uses_prefix_for_new_models():
+    merged = model_catalog.merge_registry({}, ["gemini-4-carbon"], "agent")
+    assert merged == {"agent-gemini-4-carbon": {"model": "gemini-4-carbon"}}

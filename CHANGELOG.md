@@ -2,6 +2,32 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.6] - 2026-12-04
+
+### Added
+
+- `AGY_TOOLS_MODE` (`client` | `agent` | `mixed`, default `mixed`): papel da
+  instância quanto a ferramentas. `client`: o agy é só o modelo, ferramentas
+  locais dele sempre bloqueadas. `agent`: o agy usa as ferramentas dele e as
+  `tools` do cliente são ignoradas. `mixed`: comportamento anterior (com `tools`
+  = client, sem = agent). `/health` mostra `tools_mode`.
+- `AGY_MODEL_PREFIX`: prefixo dos ids em `/v1/models`. Vazio = `agy-<modelo>`
+  (como antes); com valor = `<valor>-<modelo>`. Troca o `agy-` dos aliases do
+  `models.yaml` e vale pros modelos descobertos. Evita ids iguais quando duas
+  instâncias aparecem no mesmo cliente. `/health` mostra `model_prefix`.
+- `docker-compose.prod.yml`: `AGY_CONTAINER_NAME` e `AGY_PORT` pra subir uma 2ª
+  stack (ex.: uma `client` e uma `agent`), cada uma com volume próprio.
+
+### Fixed
+
+- Modo tools não impedia o agy de usar ferramentas próprias liberadas no
+  allow-list do `settings.json` (ex.: MCP do Gmail, `curl`, `python3`): o `agy -p`
+  nunca pede permissão — aprova o que está no allow-list e nega o resto calado —
+  então a negação pelo pedido de permissão (0.7.3) nunca disparava. Agora o modo
+  tools (e todo request em `client`) roda o agy com `--settings` negando
+  `command(*)`, `read_file(*)`, `write_file(*)` e `mcp(*)`; o `deny` vence o
+  `allow` do arquivo. Testado com agy 1.5.23/1.5.24.
+
 ## [0.7.5] - 2026-12-04
 
 ### Added

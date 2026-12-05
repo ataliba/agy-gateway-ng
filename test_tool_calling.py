@@ -253,3 +253,46 @@ def test_tool_mode_never_skips_permissions(monkeypatch):
     monkeypatch.setattr(main, "SKIP_PERMISSIONS", True)
     assert "--dangerously-skip-permissions" not in _build_args("oi", "m", fresh=True)
     assert "--dangerously-skip-permissions" in _build_args("oi", "m")
+
+
+# ---------- AGY_TOOLS_MODE ----------
+
+def _settings_arg(args):
+    return json.loads(args[args.index("--settings") + 1]) if "--settings" in args else None
+
+
+def test_tool_mode_locks_agy_own_tools():
+    # deny vence o allow do settings.json do agy: nada de comando, arquivo ou MCP próprio.
+    deny = _settings_arg(_build_args("oi", "m", fresh=True))["permissions"]["deny"]
+    assert {"command(*)", "read_file(*)", "write_file(*)", "mcp(*)"} <= set(deny)
+
+
+@pytest.mark.parametrize("mode", ["mixed", "agent"])
+def test_plain_mode_keeps_agy_tools_outside_client(monkeypatch, mode):
+    monkeypatch.setattr(main, "TOOLS_MODE", mode)
+    monkeypatch.setattr(main, "SKIP_PERMISSIONS", True)
+    args = _build_args("oi", "m")
+    assert "--settings" not in args
+    assert "--dangerously-skip-permissions" in args
+
+
+def test_client_mode_locks_plain_chat_too(monkeypatch):
+    monkeypatch.setattr(main, "TOOLS_MODE", "client")
+    monkeypatch.setattr(main, "SKIP_PERMISSIONS", True)
+    args = _build_args("oi", "m")
+    assert _settings_arg(args) is not None
+    assert "--dangerously-skip-permissions" not in args
+
+
+async def test_agent_mode_ignores_client_tools(fake_agy, monkeypatch):
+    monkeypatch.setattr(main, "TOOLS_MODE", "agent")
+    resp = await chat_completions(_req([{"role": "user", "content": "quais vagas?"}]))
+    choice = resp["choices"][0]
+    assert choice["finish_reason"] == "stop"
+    assert "tool_calls" not in choice["message"]
+    assert "--settings" not in fake_agy.read_text()
+
+
+async def test_mixed_mode_tool_request_runs_locked(fake_agy):
+    await chat_completions(_req([{"role": "user", "content": "quais vagas?"}]))
+    assert "--settings" in fake_agy.read_text()
