@@ -1,37 +1,53 @@
 # agy-gateway-ng
 
-Gateway HTTP **OpenAI-compatible** (`/v1/chat/completions`, `/v1/models`) que expõe
-o [Antigravity CLI](https://github.com/) (`agy`) como se fosse um backend de LLM
-qualquer — dá pra apontar qualquer client/SDK que fale API da OpenAI (curl, código,
-extensões de editor, etc.) direto pro `agy` rodando localmente.
+**English** | [Português (Brasil)](README.pt-BR.md)
 
-Projeto irmão: [agy-gateway](https://github.com/antoniocarlos97ss/agy-gateway) —
-mesma ideia, só que como bridge de Telegram em vez de API HTTP.
+An **OpenAI-compatible** HTTP gateway (`/v1/chat/completions`, `/v1/models`) that
+exposes the [Antigravity CLI](https://antigravity.google) (`agy`) as if it were any
+other LLM backend. Any client or SDK that speaks the OpenAI API (curl, code, editor
+extensions, agents such as Odysseus) can point straight at `agy`.
 
----
-
-## Como funciona
-
-Cada request HTTP dispara um processo `agy --print` (modo sem TUI), captura a saída
-e devolve no formato `chat.completion` da OpenAI. Por trás disso:
-
-- **Execuções serializadas** — o `agy` trava um banco local por processo; o gateway
-  usa um semáforo (`AGY_MAX_CONCURRENT`, default 1) pra nunca rodar dois ao mesmo
-  tempo.
-- **Conversa isolada por cliente** — manda o campo `user` (padrão OpenAI) e o
-  gateway mantém sua conversa separada das dos outros clientes.
-- **Streaming de verdade** — `stream: true` devolve Server-Sent Events incrementais,
-  não só o texto todo de uma vez.
-- **Aprovação de comandos** — se o `agy` pedir permissão pra rodar algo no meio do
-  caminho, o gateway não trava: devolve um `approval_id` e o cliente aprova/nega via
-  outro endpoint.
-- **Auth opcional** — `AGY_API_KEY` liga checagem de `Authorization: Bearer`.
-
-Detalhes de arquitetura e invariantes internas estão em [`CLAUDE.md`](CLAUDE.md).
+Sister project: [agy-gateway](https://github.com/antoniocarlos97ss/agy-gateway), the
+same idea as a Telegram bridge instead of an HTTP API.
 
 ---
 
-## Instalação
+## How it works
+
+Each request spawns an `agy -p` process (no TUI), captures its output and returns
+it as an OpenAI `chat.completion`. Under the hood:
+
+- **Serialized runs.** `agy` locks a local database per process, so the gateway
+  uses a semaphore (`AGY_MAX_CONCURRENT`, default 1) to never run two at once.
+- **Per-client conversations.** Send the `user` field (OpenAI standard) and the
+  gateway keeps your conversation apart from other clients'.
+- **Real streaming.** `stream: true` returns incremental Server-Sent Events, with
+  keepalives while agy is thinking.
+- **OpenAI tool-calling.** Send `tools` and the model returns `tool_calls` for the
+  client to run.
+- **agy's own tools under control.** Per instance, choose whether agy is just the
+  model (`client`) or an agent with its own tools (`agent`).
+- **Real model catalog.** The gateway asks `agy models` what the account accepts
+  and advertises only that.
+- **Optional auth.** `AGY_API_KEY` turns on `Authorization: Bearer` checks.
+
+Architecture details and internal invariants are in [`CLAUDE.md`](CLAUDE.md)
+(Portuguese).
+
+### Endpoints
+
+| Method | Route | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/v1/models` | yes | available models |
+| `POST` | `/v1/chat/completions` | yes | chat, streaming and tool-calling |
+| `POST` | `/v1/approvals/{approval_id}` | yes | approve or deny an agy permission request |
+| `GET` | `/health` | no | status, version and effective configuration |
+
+"Auth" applies only when `AGY_API_KEY` is set.
+
+---
+
+## Installation
 
 ```bash
 git clone git@github.com:ataliba/agy-gateway-ng.git
@@ -41,84 +57,101 @@ python3 -m venv .venv
 cp .env.example .env
 ```
 
-Pré-requisito: `agy` (Antigravity CLI) instalado e autenticado na máquina
-(`agy` rodado ao menos uma vez pra validar login).
+Prerequisite: `agy` (Antigravity CLI) installed and signed in on the machine. Run
+`agy` once to sign in.
 
-## Configuração (`.env`)
+## Configuration (`.env`)
 
-| Var | Default | Uso |
+| Var | Default | Purpose |
 |---|---|---|
-| `AGY_BIN` | `agy` | binário/caminho do CLI |
-| `AGY_CONTINUE` | `true` | continua a última conversa quando não há `user` no request |
-| `MODELS_FILE` | `models.yaml` | registro de aliases de modelo |
-| `AGY_TIMEOUT` | `300` | timeout de processo travado e de espera por aprovação |
-| `BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | pasta onde o agy guarda conversas |
-| `AGY_MAX_CONCURRENT` | `1` | quantos `agy` podem rodar ao mesmo tempo |
-| `AGY_API_KEY` | (vazio) | se setado, exige Bearer token em `/v1/*` |
-| `AGY_DISCOVER_MODELS` | `true` | descobre os modelos da conta via `agy models` |
-| `AGY_MODELS_REFRESH` | `3600` | segundos entre redescobertas; `0` = só no startup |
-| `AGY_SUBSCRIPTION` | (vazio) | plano Google AI da conta: `pro` ou `trial`/`partner` |
-| `AGY_TOOLS_MODE` | `mixed` | `client`, `agent` ou `mixed` — ver "Ferramentas: client x agent" |
-| `AGY_MODEL_PREFIX` | (vazio = `agy`) | ids em `/v1/models` viram `<prefixo>-<modelo>` |
+| `AGY_BIN` | `agy` | CLI binary/path |
+| `AGY_CONTINUE` | `true` | continue the last conversation when the request has no `user` |
+| `MODELS_FILE` | `models.yaml` | model alias registry |
+| `AGY_TIMEOUT` | `300` | timeout for a stuck process and for approval waits (seconds) |
+| `BRAIN_DIR` | `~/.gemini/antigravity-cli/brain` | where agy stores conversations |
+| `AGY_MAX_CONCURRENT` | `1` | how many `agy` processes may run at once |
+| `AGY_MAX_USERS` | `1000` | size limit of the `user` → conversation map (LRU) |
+| `AGY_API_KEY` | (empty) | if set, requires a Bearer token on `/v1/*` |
+| `AGY_SKIP_PERMISSIONS` | `false` | pass `--dangerously-skip-permissions` outside tool mode |
+| `AGY_LOG_LEVEL` | `INFO` | log level |
+| `AGY_DISCOVER_MODELS` | `true` | discover the account's models via `agy models` |
+| `AGY_MODELS_REFRESH` | `3600` | seconds between rediscoveries; `0` = startup only |
+| `AGY_SUBSCRIPTION` | (empty) | the account's Google AI plan: `pro` or `trial`/`partner` |
+| `AGY_TOOLS_MODE` | `mixed` | `client`, `agent` or `mixed` (see [Tools](#tools-client-vs-agent)) |
+| `AGY_MODEL_PREFIX` | (empty = `agy`) | ids in `/v1/models` become `<prefix>-<model>` |
 
-Modelos expostos ficam em `models.yaml`, mapeando um alias (`agy-gemini-4-hydrogen-high`)
-pro nome real que o `--model` do `agy` espera.
+Exposed models live in `models.yaml`, mapping an alias
+(`agy-gemini-4-hydrogen-high`) to the real name `agy --model` expects.
 
-### Catálogo de modelos e plano da conta
+### Model catalog and account plan
 
-O que o agy aceita depende do plano Google AI da conta: no Pro pago direto há
-mais modelos; no Pro via parceiro/bundle/trial, só alguns (hoje os
-`gemini-4-hydrogen-*`). O catálogo muda do lado do servidor, sem aviso.
+What agy accepts depends on the account's Google AI plan. Pro paid directly
+unlocks more models. Pro through a partner, bundle or trial unlocks only some
+(currently the `gemini-4-hydrogen-*` family). The catalog changes server-side,
+without notice.
 
-- Com `AGY_DISCOVER_MODELS=true` o gateway roda `agy models` em background no
-  startup e a cada `AGY_MODELS_REFRESH` segundos. `/v1/models` passa a listar só
-  os aliases do `models.yaml` cujo modelo a conta aceita, mais `agy-<id>` pra
-  modelo novo sem alias. Request com modelo fora da lista volta 400 na hora.
-- Até a 1ª descoberta, ou se ela falhar (agy sem login, timeout), vale o
-  `models.yaml`; depois de uma descoberta ok, uma falha mantém a última lista.
-  Se o agy estiver ocupado com um request, a rodada é pulada.
-- `AGY_SUBSCRIPTION` filtra as entradas do `models.yaml` marcadas com `tiers`
-  (ver o cabeçalho do arquivo). Com `pro`, se a conta não listar nenhum modelo
-  marcado só como `pro`, o log avisa de possível *entitlement desync* (conta que
-  migrou de trial/parceiro e o backend ainda vê no plano antigo): refazer
-  `agy login` costuma resolver.
-- `/health` mostra `models_source` (`file` ou `agy`) e `subscription`.
+- With `AGY_DISCOVER_MODELS=true`, the gateway runs `agy models` in the background
+  at startup and every `AGY_MODELS_REFRESH` seconds. `/v1/models` then lists only
+  the `models.yaml` aliases whose model the account accepts, plus
+  `<prefix>-<id>` for new models without an alias. Requests for a model outside
+  the list get a 400 right away.
+- Until the first discovery, or if it fails (agy not signed in, timeout),
+  `models.yaml` applies. After a successful discovery, a failure keeps the last
+  list. If agy is busy with a request, that round is skipped.
+- `AGY_SUBSCRIPTION` filters `models.yaml` entries tagged with `tiers` (see the
+  file header). With `pro`, if the account lists none of the `pro`-only models,
+  the log warns about a possible *entitlement desync*: the account moved from a
+  trial/partner plan and the backend still sees the old one. Signing in again
+  with `agy login` usually fixes it.
+- `/health` shows `models_source` (`file` or `agy`) and `subscription`.
 
-### Ferramentas: client x agent
+### Tools: client vs agent
 
-Quem executa as ferramentas — o cliente (ex.: Odysseus) ou o próprio agy — é
-escolhido por instância com `AGY_TOOLS_MODE`:
+Who runs the tools, the client or agy itself, is chosen per instance with
+`AGY_TOOLS_MODE`:
 
-| Modo | Request com `tools` | Request sem `tools` |
+| Mode | Request with `tools` | Request without `tools` |
 |---|---|---|
-| `client` | agy devolve `tool_calls` pro cliente; ferramentas do agy bloqueadas | chat puro, ferramentas do agy bloqueadas |
-| `agent` | `tools` ignoradas; agy resolve com as ferramentas dele e devolve texto | agy com as ferramentas dele |
-| `mixed` (default) | como `client` | como `agent` |
+| `client` | agy returns `tool_calls` to the client; agy's tools blocked | plain chat, agy's tools blocked |
+| `agent` | `tools` ignored; agy solves it with its own tools and returns text | agy uses its own tools |
+| `mixed` (default) | like `client` | like `agent` |
 
-"Bloqueadas" = o agy roda com `--settings` que nega `command(*)`, `read_file(*)`,
-`write_file(*)` e `mcp(*)`. O `deny` vence o `allow` do `settings.json` da conta,
-e o `--settings` vale só pra sessão (não altera o arquivo). A busca na web do
-modelo (grounding do Google, do lado do servidor) continua funcionando.
+"Blocked" means agy runs with a `--settings` that denies `command(*)`,
+`read_file(*)`, `write_file(*)` and `mcp(*)`. `deny` wins over the account's
+`settings.json` `allow`, and `--settings` applies to that session only: the file
+is not changed. The model's web search (Google grounding, server-side) keeps
+working.
 
-No modo agent, o que o agy pode fazer é o `permissions.allow` do
-`~/.gemini/antigravity-cli/settings.json` dele: o `agy -p` nunca pergunta, o que
-não está liberado é negado. Mantenha esse allow-list enxuto.
+In `agent` mode, what agy may do is defined by `permissions.allow` in its
+`~/.gemini/antigravity-cli/settings.json`. `agy -p` never asks: it approves what
+is in the allow-list and denies the rest. Keep that allow-list small and free of
+secrets (tokens inside `command(curl ...)` rules are stored there in plain text).
 
-Pra ter os dois papéis, suba duas instâncias da mesma imagem — cada uma com o
-próprio volume `~/.gemini` (login e allow-list separados) e a própria fila de
-`AGY_MAX_CONCURRENT`. Com o `docker-compose.prod.yml`, uma 2ª stack com
-`AGY_TOOLS_MODE=agent`, `AGY_CONTAINER_NAME=agy-agent`, `AGY_PORT=8002` e
-`AGY_MODEL_PREFIX=agy-agent`, e `agy login` dentro dela. O prefixo faz os modelos
-da 2ª instância aparecerem como `agy-agent-gemini-4-hydrogen-high` etc., sem
-colidir com os `agy-*` da 1ª no cliente. As duas gastam a cota da mesma conta.
+#### Two instances (client + agent)
 
-## Rodando
+Run two instances of the same image. Each one has its own `~/.gemini` volume
+(separate sign-in and allow-list) and its own `AGY_MAX_CONCURRENT` queue, so a
+long agent task does not block the client's chat. With `docker-compose.prod.yml`,
+the second stack gets:
+
+```
+AGY_TOOLS_MODE=agent
+AGY_MODEL_PREFIX=agy-agent
+AGY_CONTAINER_NAME=agy-agent
+AGY_PORT=8002
+```
+
+Then run `agy login` inside it. The prefix makes the second instance's models
+show up as `agy-agent-gemini-4-hydrogen-high` and so on, without clashing with the
+first one's `agy-*` ids in the client. Both use the same Google account's quota.
+
+## Running
 
 ```bash
 .venv/bin/uvicorn main:app --reload --port 8000
 ```
 
-Ou em produção via systemd (unit já pronta em `agy-gateway.service`):
+Or in production via systemd (the unit ships as `agy-gateway.service`):
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -129,70 +162,70 @@ systemctl --user enable --now agy-gateway
 
 ### Docker
 
-A imagem já vem com o Antigravity CLI instalado (instalador oficial, dentro do
-`Dockerfile`). Login e conversas ficam num volume próprio (`gemini_data`),
-isolado do host — sobrevive a restart/rebuild, só some com
-`docker compose down -v`.
+The image ships with the Antigravity CLI installed (official installer, in the
+`Dockerfile`). Sign-in and conversations live in their own volume
+(`gemini_data`), isolated from the host. It survives restarts and rebuilds and
+is removed only by `docker compose down -v`.
 
 ```bash
 cp .env.example .env
 docker compose up -d --build
 ```
 
-Pra usar a imagem já publicada no Docker Hub (`cybernetus/agy-gateway-ng`), sem
-build local:
+To use the image published on Docker Hub
+([`cybernetus/agy-gateway-ng`](https://hub.docker.com/r/cybernetus/agy-gateway-ng)),
+without a local build:
 
 ```bash
 cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-`docker-compose.prod.yml` não usa `env_file` — as vars vêm de `${VAR}` com
-default embutido. É de propósito: deploy via **Portainer com agent** não envia
-o `.env` junto do stack, só o YAML, então `env_file: .env` falha calado. No
-Portainer, preencha as vars em "Environment variables" na tela do stack; via
-`docker compose` na CLI, exporte-as no shell ou use `--env-file .env`.
+`docker-compose.prod.yml` does not use `env_file`: variables come from `${VAR}`
+with built-in defaults. This is on purpose. Deploying through **Portainer with an
+agent** sends only the YAML, not the `.env`, so `env_file: .env` would fail
+silently. In Portainer, fill in the variables under "Environment variables" on the
+stack page. On the CLI, export them in the shell or use `--env-file .env`.
 
-Na primeira vez, entre no container e faça o login do Google (o `agy` mostra uma
-URL pra abrir num navegador):
+The first time, open a shell in the container and sign in to Google. `agy` prints
+a URL to open in a browser:
 
 ```bash
 docker compose exec agy-gateway agy
 ```
 
-Depois disso o gateway já usa essa sessão autenticada normalmente — não precisa
-logar de novo a não ser que o volume `gemini_data` seja apagado.
+After that the gateway uses this session normally. You only need to sign in again
+if the `gemini_data` volume is deleted.
 
-`BRAIN_DIR` do `.env` é sobrescrito pelo compose pro caminho de dentro do
-container (`/root/.gemini/antigravity-cli/brain`) — não precisa mexer nessa
-variável pra rodar via Docker.
+`BRAIN_DIR` is pinned by the compose file to the in-container path
+(`/root/.gemini/antigravity-cli/brain`); there is no need to change it for Docker.
 
-### LXC no Proxmox VE
+### LXC on Proxmox VE
 
-Instalador standalone (não depende do framework community-scripts) que cria um
-LXC Debian 13 e instala tudo nativo (venv + systemd, sem Docker, em
-`/opt/api-gateway-ng`). Roda no shell do **host** Proxmox:
+A standalone installer (no dependency on the community-scripts framework) that
+creates a Debian 13 LXC and installs everything natively (venv + systemd, no
+Docker, in `/opt/api-gateway-ng`). Run it in the Proxmox **host** shell:
 
 ```bash
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/ataliba/agy-gateway-ng/main/ct/agy-gateway-ng.sh)"
 ```
 
-Customiza via env var antes do comando — mesma convenção do
-community-scripts/ProxmoxVE (`var_cpu`, `var_ram`, `var_disk`, `var_version`,
-`var_unprivileged`), mais `CTID`, `HOSTNAME`, `STORAGE`, `NET_CONFIG`,
-`GATEWAY_PORT` (ver cabeçalho de `ct/agy-gateway-ng.sh`):
+Customize with environment variables before the command, following the
+community-scripts/ProxmoxVE convention (`var_cpu`, `var_ram`, `var_disk`,
+`var_version`, `var_unprivileged`), plus `CTID`, `HOSTNAME`, `STORAGE`,
+`NET_CONFIG` and `GATEWAY_PORT` (see the header of `ct/agy-gateway-ng.sh`):
 
 ```bash
 var_cpu=2 var_ram=1024 var_version=13 bash -c "$(curl -fsSL https://raw.githubusercontent.com/ataliba/agy-gateway-ng/main/ct/agy-gateway-ng.sh)"
 ```
 
-No fim, falta só logar o `agy` dentro do container:
+At the end, just sign in to `agy` inside the container:
 
 ```bash
 pct exec <CTID> -- agy
 ```
 
-## Testando
+## Testing
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
@@ -201,28 +234,40 @@ pct exec <CTID> -- agy
 
 ---
 
-## Uso
+## Usage
 
-### Listar modelos
+### Status
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+```json
+{"status": "ok", "version": "0.7.6", "models_loaded": 4, "models_source": "agy",
+ "subscription": "trial", "tools_mode": "client", "model_prefix": "agy"}
+```
+
+### List models
 
 ```bash
 curl http://127.0.0.1:8000/v1/models
 ```
 
-### Chat simples
+### Simple chat
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "agy-gemini-4-hydrogen-high",
-    "messages": [{"role": "user", "content": "oi"}],
-    "user": "ataliba"
+    "messages": [{"role": "user", "content": "hi"}],
+    "user": "my-client"
   }'
 ```
 
-`user` é o que faz o gateway lembrar da sua conversa entre chamadas — sem ele, cada
-request sem contexto cai no `--continue` (segue a última conversa global do agy).
+`user` is what makes the gateway remember your conversation across calls. Without
+it, the request falls back to `--continue` and follows agy's last global
+conversation.
 
 ### Streaming
 
@@ -231,15 +276,40 @@ curl -N -X POST http://127.0.0.1:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "agy-gemini-4-hydrogen-high",
-    "messages": [{"role": "user", "content": "oi"}],
+    "messages": [{"role": "user", "content": "hi"}],
     "stream": true,
-    "user": "ataliba"
+    "user": "my-client"
   }'
 ```
 
-### Quando o agy pede aprovação
+While agy prints nothing, the stream sends an SSE `: keepalive` comment every
+15 s so the client does not hit its read timeout.
 
-Uma resposta pode vir com `HTTP 202`:
+### With tools (OpenAI tool-calling)
+
+Send `tools` in OpenAI format. If the model wants to call a function, the
+response comes with `tool_calls` and `finish_reason: "tool_calls"`. The client
+runs the function and sends the result as a `role: "tool"` message in the next
+request, with the full history: tool mode is stateless and does not use agy's
+saved conversation.
+
+```bash
+curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model": "agy-gemini-4-hydrogen-low",
+  "messages": [{"role": "user", "content": "what is the weather in Recife?"}],
+  "tools": [{"type": "function", "function": {
+    "name": "get_weather", "description": "Weather forecast",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+}'
+```
+
+In this mode agy's own tools are blocked (see [Tools](#tools-client-vs-agent));
+the client runs the tools. On an `agent` instance, `tools` are ignored.
+
+### When agy asks for approval
+
+Outside tool mode, if agy asks for confirmation to run something, the gateway
+does not hang: it replies `HTTP 202` with an `approval_id`.
 
 ```json
 {
@@ -249,7 +319,7 @@ Uma resposta pode vir com `HTTP 202`:
 }
 ```
 
-Aprovar ou negar:
+To approve or deny:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/approvals/45e08c8581d34915abf6151021c35de4 \
@@ -257,32 +327,16 @@ curl -X POST http://127.0.0.1:8000/v1/approvals/45e08c8581d34915abf6151021c35de4
   -d '{"approved": true}'
 ```
 
-Em modo streaming, o mesmo aviso chega como um chunk SSE extra
-(`"permission_required": {...}`) e o stream original continua depois que a
-aprovação chegar por essa mesma rota.
+When streaming, the same notice arrives as an extra SSE chunk
+(`"permission_required": {...}`), and the stream resumes once the approval
+arrives through that route.
 
-### Com ferramentas (tool-calling OpenAI)
+> With current agy versions (1.5.x), `agy -p` does not ask: it approves what is in
+> the `settings.json` allow-list and denies the rest. In practice this flow rarely
+> fires. agy's tools are controlled by the allow-list and `AGY_TOOLS_MODE`.
 
-Mande `tools` no formato OpenAI. Se o modelo quiser chamar uma função, a resposta
-vem com `tool_calls` e `finish_reason: "tool_calls"`; o cliente executa e manda o
-resultado como mensagem `role: "tool"` no próximo request (com o histórico
-inteiro — o modo tools é stateless, não usa a conversa salva do agy).
-
-```bash
-curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "agy-gemini-4-hydrogen-low",
-  "messages": [{"role": "user", "content": "como está o tempo em Recife?"}],
-  "tools": [{"type": "function", "function": {
-    "name": "get_weather", "description": "Previsão do tempo",
-    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
-}'
-```
-
-No modo tools o agy não usa ferramentas próprias (pedidos de permissão dele são
-negados automaticamente) — quem executa é o cliente.
-
-### Com `AGY_API_KEY` configurado
+### With `AGY_API_KEY` set
 
 ```bash
-curl http://127.0.0.1:8000/v1/models -H "Authorization: Bearer <sua-chave>"
+curl http://127.0.0.1:8000/v1/models -H "Authorization: Bearer <your-key>"
 ```
