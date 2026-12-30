@@ -20,3 +20,11 @@ agy-gemini-4-hydrogen-medium:
   model: gemini-4-hydrogen-medium
 agy-gemini-4-hydrogen-low:
   model: gemini-4-hydrogen-low
+agy-gemini-helium-xhigh:
+  model: gemini-helium-xhigh
+agy-gemini-helium-high:
+  model: gemini-helium-high
+agy-gemini-helium-medium:
+  model: gemini-helium-medium
+agy-gemini-helium-low:
+  model: gemini-helium-low
