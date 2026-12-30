@@ -87,8 +87,8 @@ Exposed models live in `models.yaml`, mapping an alias
 
 What agy accepts depends on the account's Google AI plan. Pro paid directly
 unlocks more models. Pro through a partner, bundle or trial unlocks only some
-(currently the `gemini-4-hydrogen-*` family). The catalog changes server-side,
-without notice.
+(currently the `gemini-4-hydrogen-*` and `gemini-helium-*` families). The catalog
+changes server-side, without notice.
 
 - With `AGY_DISCOVER_MODELS=true`, the gateway runs `agy models` in the background
   at startup and every `AGY_MODELS_REFRESH` seconds. `/v1/models` then lists only
@@ -243,7 +243,7 @@ curl http://127.0.0.1:8000/health
 ```
 
 ```json
-{"status": "ok", "version": "0.7.6", "models_loaded": 4, "models_source": "agy",
+{"status": "ok", "version": "0.7.7", "models_loaded": 8, "models_source": "agy",
  "subscription": "trial", "tools_mode": "client", "model_prefix": "agy"}
 ```
 

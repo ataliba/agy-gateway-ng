@@ -299,7 +299,7 @@ async def _lifespan(_app: FastAPI):
     if task is not None:
         task.cancel()
 
-__version__ = "0.7.6"
+__version__ = "0.7.7"
 
 app = FastAPI(title="agy-gateway", version=__version__, lifespan=_lifespan)
 

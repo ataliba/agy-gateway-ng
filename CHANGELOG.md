@@ -2,6 +2,14 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/).
 
+## [0.7.7] - 2026-12-30
+
+### Added
+
+- `models.yaml`: aliases `agy-gemini-helium-{xhigh,high,medium,low}`, família nova
+  listada pelo `agy models`. Os `agy-gemini-4-hydrogen-*` continuam valendo.
+  Testado com agy 1.6.6.
+
 ## [0.7.6] - 2026-12-04
 
 ### Added
